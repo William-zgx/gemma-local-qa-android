@@ -12,6 +12,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 class DeviceControlEvalActivity : Activity() {
     private lateinit var statusView: TextView
@@ -27,14 +28,14 @@ class DeviceControlEvalActivity : Activity() {
         statusView = TextView(this).apply {
             text = "Eval status idle"
             textSize = 14f
-            layoutParams = compactParams(STATUS_HEIGHT_PX)
+            layoutParams = compactParams(STATUS_HEIGHT_DP)
             contentDescription = "Eval status"
         }
         searchResultView = TextView(this).apply {
             text = "Eval search result idle"
             textSize = 12f
             maxLines = 2
-            layoutParams = compactParams(RESULT_HEIGHT_PX)
+            layoutParams = compactParams(RESULT_HEIGHT_DP)
             contentDescription = "Eval search result"
         }
 
@@ -52,7 +53,7 @@ class DeviceControlEvalActivity : Activity() {
             TextView(this).apply {
                 text = "Solin Device Control Eval - ${profile.title}"
                 textSize = 16f
-                layoutParams = compactParams(TITLE_HEIGHT_PX)
+                layoutParams = compactParams(TITLE_HEIGHT_DP)
             }
         )
         root.addView(statusView)
@@ -71,7 +72,7 @@ class DeviceControlEvalActivity : Activity() {
                 minLines = 2
                 textSize = 14f
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                layoutParams = compactParams(MULTILINE_INPUT_HEIGHT_PX)
+                layoutParams = compactParams(MULTILINE_INPUT_HEIGHT_DP)
             }
         )
         searchInput = EditText(this).apply {
@@ -89,7 +90,7 @@ class DeviceControlEvalActivity : Activity() {
                     false
                 }
             }
-            layoutParams = compactParams(SEARCH_INPUT_HEIGHT_PX)
+            layoutParams = compactParams(SEARCH_INPUT_HEIGHT_DP)
         }
         root.addView(searchInput)
         root.addView(
@@ -135,11 +136,13 @@ class DeviceControlEvalActivity : Activity() {
     }
 
     // Keep the fixture compact: the scroll container sits last, so all controls above it use fixed
-    // small heights (raw px like the rest of this fixture) to leave it a safe on-screen span on a
-    // small display. Text stays full in the accessibility node; only the drawn area is bounded.
-    private fun compactParams(heightPx: Int) = LinearLayout.LayoutParams(
+    // dp heights (density-scaled, so text is not clipped on dense phones) to leave it a safe on-screen
+    // span on a small display. Text stays full in the accessibility node; only the drawn area is bounded.
+    private fun Int.dp(): Int = (this * resources.displayMetrics.density).roundToInt()
+
+    private fun compactParams(heightDp: Int) = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
-        heightPx
+        heightDp.dp()
     )
 
     private fun Button.compactButton() {
@@ -147,14 +150,14 @@ class DeviceControlEvalActivity : Activity() {
         minimumHeight = 0
         textSize = 14f
         setPadding(0, 0, 0, 0)
-        layoutParams = compactParams(BUTTON_HEIGHT_PX)
+        layoutParams = compactParams(BUTTON_HEIGHT_DP)
     }
 
     private fun evalScrollContainer(): ScrollView = ScrollView(this).apply {
         contentDescription = "EvalScrollContainer"
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            SCROLL_CONTAINER_HEIGHT_PX
+            SCROLL_CONTAINER_HEIGHT_DP.dp()
         )
         addView(
             LinearLayout(context).apply {
@@ -277,12 +280,12 @@ class DeviceControlEvalActivity : Activity() {
 
     private companion object {
         const val EXTRA_PROFILE = "profile"
-        const val TITLE_HEIGHT_PX = 24
-        const val STATUS_HEIGHT_PX = 24
-        const val BUTTON_HEIGHT_PX = 36
-        const val MULTILINE_INPUT_HEIGHT_PX = 56
-        const val SEARCH_INPUT_HEIGHT_PX = 40
-        const val RESULT_HEIGHT_PX = 32
-        const val SCROLL_CONTAINER_HEIGHT_PX = 200
+        const val TITLE_HEIGHT_DP = 24
+        const val STATUS_HEIGHT_DP = 24
+        const val BUTTON_HEIGHT_DP = 36
+        const val MULTILINE_INPUT_HEIGHT_DP = 56
+        const val SEARCH_INPUT_HEIGHT_DP = 40
+        const val RESULT_HEIGHT_DP = 32
+        const val SCROLL_CONTAINER_HEIGHT_DP = 360
     }
 }

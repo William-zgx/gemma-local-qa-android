@@ -7,6 +7,9 @@ import android.os.Build
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bytedance.zgx.solin.debug.DeviceControlEvalActivity
+import com.bytedance.zgx.solin.device.MIN_SCROLL_FALLBACK_DISTANCE_PX
+import com.bytedance.zgx.solin.device.SCROLL_FALLBACK_SAFE_BOTTOM_FRACTION
+import com.bytedance.zgx.solin.device.SCROLL_FALLBACK_SAFE_TOP_FRACTION
 import com.bytedance.zgx.solin.device.ScreenStateReadResult
 import com.bytedance.zgx.solin.device.ScreenStateSnapshot
 import com.bytedance.zgx.solin.device.SolinAccessibilityService
@@ -172,21 +175,22 @@ class SolinAccessibilityServiceDeviceControlTest {
             assertTrue(initial.nodes.any { node -> node.clickable })
             assertTrue(initial.nodes.any { node -> node.editable })
             assertTrue(initial.nodes.any { node -> node.scrollable })
-            // Numeric fixture precondition (no text logged): the scroll target must keep enough span
-            // inside the service's safe area (top 12%, bottom 85%) for a stroke of at least 64px
-            // travel (half of the clipped span), so a layout regression fails here, not as a refusal.
+            // Numeric fixture precondition (no text logged): the middle-half fallback stroke travels
+            // half the clipped span and needs MIN_SCROLL_FALLBACK_DISTANCE_PX, so the target must keep
+            // twice that inside the service's safe area. A layout regression fails here, not as a refusal.
             val displayHeightPx = initial.heightPx ?: error("Initial snapshot has no display height")
             val scrollBounds = initial.nodes.first { node ->
                 node.scrollable && node.contentDescription.contains("EvalScrollContainer")
             }.bounds ?: error("Scroll target has no bounds")
-            val safeTopPx = displayHeightPx * 12 / 100
-            val safeBottomPx = displayHeightPx * 85 / 100
+            val safeTopPx = (displayHeightPx * SCROLL_FALLBACK_SAFE_TOP_FRACTION).toInt()
+            val safeBottomPx = (displayHeightPx * SCROLL_FALLBACK_SAFE_BOTTOM_FRACTION).toInt()
+            val minSafeSpanPx = 2 * MIN_SCROLL_FALLBACK_DISTANCE_PX
             val clippedSpanPx = minOf(scrollBounds.bottom, safeBottomPx) - maxOf(scrollBounds.top, safeTopPx)
             assertTrue(
                 "Scroll target safe span too small: heightPx=$displayHeightPx,top=${scrollBounds.top}," +
                     "bottom=${scrollBounds.bottom},safeTop=$safeTopPx,safeBottom=$safeBottomPx," +
-                    "clippedSpanPx=$clippedSpanPx",
-                clippedSpanPx >= MIN_SCROLL_SAFE_SPAN_PX
+                    "clippedSpanPx=$clippedSpanPx,minSafeSpanPx=$minSafeSpanPx",
+                clippedSpanPx >= minSafeSpanPx
             )
 
             val tapTargetNode = initial.nodes.first { node ->
@@ -395,7 +399,5 @@ class SolinAccessibilityServiceDeviceControlTest {
 
     private companion object {
         const val ARG_RUN_PERMISSION_MISSING_DEVICE_TEST = "runPermissionMissingDeviceTest"
-        const val SETTINGS_NULL_VALUE = "null"
-        const val MIN_SCROLL_SAFE_SPAN_PX = 160
-    }
+        const val SETTINGS_NULL_VALUE = "null"    }
 }
