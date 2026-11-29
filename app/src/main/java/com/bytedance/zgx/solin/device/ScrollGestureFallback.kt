@@ -15,7 +15,7 @@ internal data class ScrollSwipePath(
     val startY: Int,
     val endX: Int,
     val endY: Int,
-    val durationMillis: Long,
+    val durationMillis: Long
 )
 
 /**
@@ -44,7 +44,7 @@ internal const val SCROLL_FALLBACK_SWIPE_DURATION_MILLIS = 350L
 internal fun scrollFallbackGeometryDiagnostics(
     screenWidthPx: Int,
     screenHeightPx: Int,
-    containerBounds: ScreenBounds?,
+    containerBounds: ScreenBounds?
 ): String = buildString {
     append("screenWidthPx=")
     append(screenWidthPx)
@@ -82,7 +82,7 @@ internal fun scrollFallbackSwipePath(
     direction: UiScrollDirection,
     containerBounds: ScreenBounds?,
     screenWidthPx: Int,
-    screenHeightPx: Int,
+    screenHeightPx: Int
 ): ScrollSwipePath? {
     if (screenWidthPx <= 0 || screenHeightPx <= 0) return null
     // Symmetric side margins, so the stroke runs on the true centreline of the screen.
@@ -91,7 +91,7 @@ internal fun scrollFallbackSwipePath(
         left = sideMargin,
         top = (screenHeightPx * SCROLL_FALLBACK_SAFE_TOP_FRACTION).toInt(),
         right = screenWidthPx - sideMargin,
-        bottom = (screenHeightPx * SCROLL_FALLBACK_SAFE_BOTTOM_FRACTION).toInt(),
+        bottom = (screenHeightPx * SCROLL_FALLBACK_SAFE_BOTTOM_FRACTION).toInt()
     )
     val knownContainer = containerBounds?.takeIf { bounds -> bounds.width() > 0 && bounds.height() > 0 }
     val area = if (knownContainer == null) {

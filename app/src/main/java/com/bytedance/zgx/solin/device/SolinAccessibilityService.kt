@@ -702,7 +702,7 @@ class SolinAccessibilityService : AccessibilityService() {
                 scrollFallbackGeometryDiagnostics(
                     screenWidthPx = screenWidth,
                     screenHeightPx = screenHeight,
-                    containerBounds = containerBounds,
+                    containerBounds = containerBounds
                 ),
             failureKind = UiActionFailureKind.NodeNotFound
         )

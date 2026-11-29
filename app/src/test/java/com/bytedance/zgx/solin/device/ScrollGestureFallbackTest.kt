@@ -10,8 +10,7 @@ class ScrollGestureFallbackTest {
     private val width = 1080
     private val height = 2400
 
-    private fun path(direction: UiScrollDirection, container: ScreenBounds? = null): ScrollSwipePath =
-        requireNotNull(scrollFallbackSwipePath(direction, container, width, height)) { "expected a path for $direction" }
+    private fun path(direction: UiScrollDirection, container: ScreenBounds? = null): ScrollSwipePath = requireNotNull(scrollFallbackSwipePath(direction, container, width, height)) { "expected a path for $direction" }
 
     @Test
     fun downAndForwardMoveTheFingerUpOnTheScreenCentreline() {
@@ -131,8 +130,8 @@ class ScrollGestureFallbackTest {
             scrollFallbackGeometryDiagnostics(
                 screenWidthPx = 1080,
                 screenHeightPx = 2400,
-                containerBounds = ScreenBounds(11, 22, 333, 444),
-            ),
+                containerBounds = ScreenBounds(11, 22, 333, 444)
+            )
         )
     }
 
@@ -143,8 +142,8 @@ class ScrollGestureFallbackTest {
             scrollFallbackGeometryDiagnostics(
                 screenWidthPx = 0,
                 screenHeightPx = -1,
-                containerBounds = null,
-            ),
+                containerBounds = null
+            )
         )
     }
 
