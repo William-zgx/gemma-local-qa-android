@@ -216,7 +216,7 @@ class SolinAccessibilityServiceDeviceControlTest {
             ).requireAvailable()
             var foundScrollTarget = latestScroll.result.after?.textSummary.orEmpty()
                 .contains("Scroll target item 35")
-            val scrollAttemptHistory = ArrayDeque<String>(12)
+            val scrollAttemptHistory = mutableListOf<String>()
             fun scrollableBoundsDiagnostic(snapshot: ScreenStateSnapshot?): String = snapshot?.nodes.orEmpty()
                 .filter { node -> node.scrollable }
                 .joinToString(separator = ";", prefix = "[", postfix = "]") { node ->
@@ -227,10 +227,7 @@ class SolinAccessibilityServiceDeviceControlTest {
 
             fun recordScrollAttempt(attemptIndex: Int) {
                 val result = latestScroll.result
-                if (scrollAttemptHistory.size == 12) {
-                    scrollAttemptHistory.removeFirst()
-                }
-                scrollAttemptHistory.addLast(
+                scrollAttemptHistory.add(
                     "attempt=$attemptIndex,status=${result.status},targetFound=$foundScrollTarget," +
                         "beforeWidthPx=${result.before?.widthPx},beforeHeightPx=${result.before?.heightPx}," +
                         "afterWidthPx=${result.after?.widthPx},afterHeightPx=${result.after?.heightPx}," +
