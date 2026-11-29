@@ -1020,6 +1020,9 @@ instrumentation_attempted_test_count_for() {
     /^INSTRUMENTATION_STATUS_CODE: -?[0-9]+\r?$/ {
       if (test_class != "" && test_name != "") {
         key = test_class "#" test_name
+        if (!(key in seen)) {
+          seen_count++
+        }
         seen[key] = 1
         if ($0 ~ /^INSTRUMENTATION_STATUS_CODE: -[34]\r?$/) {
           skipped[key] = 1
@@ -1032,7 +1035,7 @@ instrumentation_attempted_test_count_for() {
           count++
         }
       }
-      if (length(seen) > 0) {
+      if (seen_count > 0) {
         print count + 0
       }
     }
