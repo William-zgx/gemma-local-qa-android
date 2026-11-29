@@ -78,6 +78,7 @@ internal class ContainerSlots<C : Any, S : Any>(
         val state = MutableStateFlow(initial)
         var job: Job? = null
         var container: C? = null
+        var stale = false
         var closeIssued = false
     }
 
@@ -108,20 +109,24 @@ internal class ContainerSlots<C : Any, S : Any>(
             val result = runCatching { create(skip) }
             val stale = synchronized(lock) {
                 if (active[skip] !== slot) {
-                    result.getOrNull()
+                    result.getOrNull()?.also {
+                        slot.container = it
+                        slot.stale = true
+                    }
                 } else {
                     slot.container = result.getOrNull()
                     slot.state.value = result.fold(onSuccess = ready, onFailure = failed)
                     null
                 }
             }
-            // Retired while constructing: this coroutine owns the container, so it closes and
-            // drains it itself even though the reset already cancelled this job.
+            // Retired while constructing: close and drain it here. A failure is never rethrown into
+            // the application scope; the container stays on the slot (closeIssued=false) and the
+            // reset that is joining this job closes it again and reports the failure.
             if (stale != null) {
                 withContext(NonCancellable) {
-                    try {
+                    runCatching {
                         close(stale)
-                    } finally {
+                        synchronized(lock) { slot.closeIssued = true }
                         awaitClosed(stale)
                     }
                 }
@@ -139,34 +144,27 @@ internal class ContainerSlots<C : Any, S : Any>(
         }
         try {
             batch.forEach { it.job?.cancel() }
-            val containers = batch.mapNotNull { slot -> slot.container?.let { slot to it } }
-            // Every container gets its close attempt before anything is awaited; a failed close is
-            // retried by the next reset and rethrown only after the wait, so waits still run.
-            var closeFailure: Throwable? = null
-            containers.forEach { (slot, container) ->
-                if (!slot.closeIssued) {
-                    try {
-                        close(container)
-                        slot.closeIssued = true
-                    } catch (t: Throwable) {
-                        closeFailure?.addSuppressed(t) ?: run { closeFailure = t }
-                    }
-                }
-            }
+            // Ready containers are closed before anything is awaited. A failed close is retried by
+            // the next reset and rethrown only after the waits, so the waits still run.
+            var closeFailure = closePending(batch, includeStale = false)
             try {
                 runBlocking {
                     withTimeout(resetTimeoutMillis) {
-                        coroutineScope {
-                            batch.forEach { slot -> launch { slot.job?.join() } }
-                            containers.forEach { (_, container) -> launch { awaitClosed(container) } }
+                        coroutineScope { batch.forEach { slot -> launch { slot.job?.join() } } }
+                        // Containers whose constructor finished after retirement are only known now.
+                        closePending(batch, includeStale = true)?.let { failure ->
+                            closeFailure = closeFailure?.also { it.addSuppressed(failure) } ?: failure
                         }
+                        val containers = synchronized(lock) { batch.mapNotNull { it.container } }
+                        coroutineScope { containers.forEach { launch { awaitClosed(it) } } }
                     }
                 }
             } catch (timeout: TimeoutCancellationException) {
                 throw IllegalStateException(
                     "Container quiescence timed out after ${resetTimeoutMillis}ms " +
                         "(initializing=${batch.count { it.job?.isCompleted == false }}, " +
-                        "readyContainers=${containers.size}); database left open, retry reset",
+                        "containers=${synchronized(lock) { batch.count { it.container != null } }}); " +
+                        "database left open, retry reset",
                     closeFailure ?: timeout,
                 )
             }
@@ -176,6 +174,22 @@ internal class ContainerSlots<C : Any, S : Any>(
         } finally {
             synchronized(lock) { resetting = false }
         }
+    }
+
+    private fun closePending(batch: List<Slot<C, S>>, includeStale: Boolean): Throwable? {
+        var failure: Throwable? = null
+        batch.forEach { slot ->
+            val container = synchronized(lock) {
+                slot.container?.takeIf { !slot.closeIssued && (includeStale || !slot.stale) }
+            } ?: return@forEach
+            try {
+                close(container)
+                synchronized(lock) { slot.closeIssued = true }
+            } catch (t: Throwable) {
+                failure = failure?.also { it.addSuppressed(t) } ?: t
+            }
+        }
+        return failure
     }
 
     companion object {

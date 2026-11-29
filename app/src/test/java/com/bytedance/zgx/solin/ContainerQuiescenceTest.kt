@@ -531,4 +531,75 @@ class ContainerQuiescenceTest {
             invoke(viewModel)
         }
     }
+
+    @Test
+    fun staleConstructorCloseFailureIsRetainedRetriedAndNeverEscapes() {
+        val uncaught = CopyOnWriteArrayList<Throwable>()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught += e }
+        try {
+            val createEntered = latch()
+            val createRelease = latch()
+            val fake = gate(Fake())
+            fake.onClose = { f -> if (f.closeCalls.get() == 1) throw IllegalStateException("stale boom") }
+            val slots = newSlots {
+                createEntered.countDown()
+                createRelease.await()
+                fake
+            }
+            slots.state(false)
+            assertTrue(createEntered.await(5, TimeUnit.SECONDS))
+            val reset = resetAsync(slots)
+            assertStillRunning(reset)
+
+            createRelease.countDown() // constructor finishes after retirement; first stale close fails
+            waitUntil { fake.closeCalls.get() >= 2 } // the joining reset retries the retained container
+            assertStillRunning(reset) // await still pending
+            assertEquals("room stays open while stale cleanup is incomplete", 0, roomCloses.get())
+
+            fake.awaitGate.complete(Unit)
+            reset.get(5, TimeUnit.SECONDS)
+            assertEquals(2, fake.closeCalls.get())
+            assertEquals(1, roomCloses.get())
+            Thread.sleep(100)
+            assertTrue("no uncaught application-scope failure: $uncaught", uncaught.isEmpty())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+    }
+
+    @Test
+    fun permanentStaleCloseFailureKeepsRoomOpenUntilRetrySucceeds() {
+        val createRelease = latch()
+        val fail = AtomicBoolean(true)
+        val fake = gate(Fake())
+        fake.awaitGate.complete(Unit)
+        fake.onClose = { if (fail.get()) throw IllegalStateException("stale permanent") }
+        val slots = newSlots(timeoutMillis = 2_000L) {
+            createRelease.await()
+            fake
+        }
+        slots.state(false)
+        val first = resetAsync(slots)
+        createRelease.countDown()
+        try {
+            first.get(5, TimeUnit.SECONDS)
+            fail("stale close failure must propagate")
+        } catch (e: ExecutionException) {
+            assertEquals("stale permanent", e.cause?.message)
+        }
+        assertEquals(0, roomCloses.get())
+        try {
+            resetAsync(slots).get(5, TimeUnit.SECONDS)
+            fail("retained stale container must fail again")
+        } catch (e: ExecutionException) {
+            assertEquals("stale permanent", e.cause?.message)
+        }
+        assertEquals(0, roomCloses.get())
+        assertTrue(slots.state(false).value is IllegalStateException)
+
+        fail.set(false)
+        resetAsync(slots).get(5, TimeUnit.SECONDS)
+        assertEquals(1, roomCloses.get())
+    }
 }

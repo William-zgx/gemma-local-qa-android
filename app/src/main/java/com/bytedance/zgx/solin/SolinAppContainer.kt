@@ -542,7 +542,11 @@ class SolinAppContainer(
 
     private fun currentBootCount(): Long = Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1).toLong()
 
-    /** Idempotent; every step runs even if an earlier one throws, then the first failure is rethrown. */
+    /**
+     * Every step runs even if an earlier one throws, then the first failure is rethrown. Steps are
+     * not all proven safely repeatable, so a failed close is retried fail-closed by the next reset
+     * (which leaves Room open until a close succeeds), not assumed idempotent.
+     */
     fun close() = closeAll(
         viewModelRoots::close,
         { containerJob.cancel() },
