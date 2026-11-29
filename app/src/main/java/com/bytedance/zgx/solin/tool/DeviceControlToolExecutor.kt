@@ -830,8 +830,24 @@ class DeviceControlToolExecutor(
                 Triple("等待期间出现了弹窗或浮层，已停止等待。", UiActionFailureKind.PageChanged, true)
             UiWaitStop.PermissionDenied ->
                 return request.deviceControlPermissionDenied(outcome.reason.orEmpty())
-            UiWaitStop.PermissionMissing ->
-                Triple(outcome.reason ?: "无障碍权限缺失", UiActionFailureKind.PermissionMissing, false)
+            // Terminal losses return a fresh failure: earlier first/last snapshots predate the loss.
+            UiWaitStop.PermissionMissing, UiWaitStop.LockRefused -> {
+                val kind = if (outcome.stop == UiWaitStop.LockRefused) {
+                    UiActionFailureKind.SnapshotUnknown
+                } else {
+                    UiActionFailureKind.PermissionMissing
+                }
+                return actionResult(
+                    request = request,
+                    actionType = "wait",
+                    target = "",
+                    result = UiActionReadResult.Failed(
+                        reason = outcome.reason ?: "无障碍权限缺失",
+                        retryable = false,
+                        failureKind = kind
+                    )
+                )
+            }
         }
         val waited = UiActionReadResult.Available(
             UiActionExecutionResult(
@@ -1278,7 +1294,7 @@ internal fun uiWaitArgumentInvariant(arguments: Map<String, String>): String? {
     }
 }
 
-internal enum class UiWaitStop { Met, Timeout, AppSwitched, DialogAppeared, PermissionDenied, PermissionMissing }
+internal enum class UiWaitStop { Met, Timeout, AppSwitched, DialogAppeared, PermissionDenied, PermissionMissing, LockRefused }
 
 internal data class UiWaitOutcome(
     val stop: UiWaitStop,
@@ -1340,11 +1356,16 @@ internal suspend fun awaitUiWaitCondition(
             }
 
             is ScreenStateReadResult.PermissionDenied ->
-                return UiWaitOutcome(UiWaitStop.PermissionDenied, first, last, read.reason)
+                return UiWaitOutcome(UiWaitStop.PermissionDenied, null, null, read.reason)
 
             is ScreenStateReadResult.Failed ->
-                if (read.failureKind == UiActionFailureKind.PermissionMissing) {
-                    return UiWaitOutcome(UiWaitStop.PermissionMissing, first, last, read.reason)
+                when (read.failureKind) {
+                    UiActionFailureKind.PermissionMissing ->
+                        return UiWaitOutcome(UiWaitStop.PermissionMissing, null, null, read.reason)
+                    // SnapshotUnknown is the lock refusal kind; the user must unlock, so stop.
+                    UiActionFailureKind.SnapshotUnknown ->
+                        return UiWaitOutcome(UiWaitStop.LockRefused, null, null, read.reason)
+                    else -> Unit
                 }
         }
         val left = condition.timeoutMillis - (clock() - start)

@@ -444,4 +444,60 @@ class UiWaitConditionTest {
             assertTrue(provider.waitTimeouts[1] in 1L..budget)
         }
     }
+
+    private fun conditionWaitAfterLoss(loss: ScreenStateReadResult): Pair<ToolResult, ScriptedProvider> {
+        val provider = ScriptedProvider(listOf(available(snapshot("加载中")), loss))
+        SnapshotRefRegistry.clear()
+        val result = DeviceControlToolExecutor(provider).execute(
+            waitRequest("expectText" to "搜索结果", "timeoutMillis" to "1000")
+        )
+        return result to provider
+    }
+
+    private fun assertConditionWaitFailedClosed(result: ToolResult, kind: String) {
+        assertEquals(ToolStatus.Failed, result.status)
+        assertEquals(kind, result.data["failureKind"])
+        assertFalse(result.retryable)
+        assertFalse(result.data.keys.toString(), result.data.keys.any { it.startsWith("before") || it.startsWith("after") })
+        assertFalse(result.data.toString(), result.data.values.any { it.contains("加载中") })
+        assertNull(SnapshotRefRegistry.publishedSnapshot)
+    }
+
+    @Test
+    fun conditionWaitLockRefusalAfterAnEarlierReadFailsClosedWithoutStaleEvidence() {
+        val (result, provider) = conditionWaitAfterLoss(ScreenStateReadResult.Failed("locked", UiActionFailureKind.SnapshotUnknown))
+        assertConditionWaitFailedClosed(result, "snapshot_unknown")
+        assertEquals(2, provider.calls.size)
+    }
+
+    @Test
+    fun conditionWaitPermissionMissingAfterAnEarlierReadFailsClosedWithoutStaleEvidence() {
+        val (result, _) = conditionWaitAfterLoss(ScreenStateReadResult.Failed("gone", UiActionFailureKind.PermissionMissing))
+        assertConditionWaitFailedClosed(result, "permission_missing")
+    }
+
+    @Test
+    fun conditionWaitTransientFailureKeepsPollingUntilMet() {
+        val provider = ScriptedProvider(
+            listOf(
+                available(snapshot("加载中")),
+                ScreenStateReadResult.Failed("busy", UiActionFailureKind.Timeout),
+                available(snapshot("搜索结果"))
+            )
+        )
+        val result = DeviceControlToolExecutor(provider).execute(waitRequest("expectText" to "搜索结果"))
+        assertEquals(ToolStatus.Succeeded, result.status)
+        assertEquals("true", result.data["conditionMet"])
+    }
+
+    @Test
+    fun conditionWaitPollLoopStopsOnLockRefusalWithoutSnapshots() {
+        val (outcome, _) = poll(
+            condition(text = "never"),
+            listOf(available(snapshot("a")), ScreenStateReadResult.Failed("locked", UiActionFailureKind.SnapshotUnknown))
+        )
+        assertEquals(UiWaitStop.LockRefused, outcome.stop)
+        assertNull(outcome.first)
+        assertNull(outcome.last)
+    }
 }
