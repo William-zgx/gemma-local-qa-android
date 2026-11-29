@@ -310,6 +310,37 @@ assert_report_contains "$ARTIFACT_DIR/device-verification.properties" "instrumen
 assert_report_contains "$ARTIFACT_DIR/device-verification.properties" \
   "instrumentation_skipped_tests=com.bytedance.zgx.solin.ReleaseSignedSmokeDeviceTest#installedAppLaunchesMainShell"
 
+TRUNCATED_INSTRUMENTATION_OUTPUT=""
+for truncated_index in $(seq 1 53); do
+  TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_STATUS: class=example.TruncatedDeviceTest"$'\n'
+  TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_STATUS: test=case$truncated_index"$'\n'
+  TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_STATUS: numtests=104"$'\n'
+  TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_STATUS_CODE: 1"$'\n'
+  if [[ "$truncated_index" -le 52 ]]; then
+    truncated_code=0
+    if [[ "$truncated_index" -le 9 ]]; then
+      truncated_code=-4
+    fi
+    TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_STATUS: class=example.TruncatedDeviceTest"$'\n'
+    TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_STATUS: test=case$truncated_index"$'\n'
+    TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_STATUS_CODE: $truncated_code"$'\n'
+  fi
+done
+TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_RESULT: shortMsg=Process crashed."$'\n'
+TRUNCATED_INSTRUMENTATION_OUTPUT+="INSTRUMENTATION_CODE: 0"
+reset_logs
+expect_failure \
+  "install helper does not derive executed count from discovered minus skipped on a crash" \
+  env ANDROID_SDK_ROOT="$FAKE_SDK" ANDROID_HOME="$FAKE_SDK" \
+  FAKE_ADB_DEVICES=$'device-a\tdevice' ANDROID_SERIAL="device-a" \
+  FAKE_INSTRUMENTATION_OUTPUT="$TRUNCATED_INSTRUMENTATION_OUTPUT" \
+  SKIP_BUILD=1 \
+  scripts/install_and_test_device.sh
+assert_report_contains "$ARTIFACT_DIR/device-verification.properties" "status=failed"
+assert_report_contains "$ARTIFACT_DIR/device-verification.properties" "instrumentation_test_count=104"
+assert_report_contains "$ARTIFACT_DIR/device-verification.properties" "instrumentation_skipped_test_count=9"
+assert_report_contains "$ARTIFACT_DIR/device-verification.properties" "instrumentation_executed_test_count=44"
+
 reset_logs
 expect_success \
   "install helper scopes instrumentation class" \

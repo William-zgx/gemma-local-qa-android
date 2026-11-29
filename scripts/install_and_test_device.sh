@@ -1001,6 +1001,44 @@ instrumentation_skipped_test_count_for() {
   awk -F'|' '{print NF}' <<<"$skipped_tests"
 }
 
+# Unique non-skipped tests that reached the runner (started, passed, failed, or in flight when
+# the process crashed). Used when the output is not a complete success, where
+# discovered-minus-skipped would count tests that never ran. Prints nothing when unknown.
+instrumentation_attempted_test_count_for() {
+  local output="$1"
+  awk '
+    /^INSTRUMENTATION_STATUS: class=/ {
+      test_class = $0
+      sub(/^INSTRUMENTATION_STATUS: class=/, "", test_class)
+      sub(/\r$/, "", test_class)
+    }
+    /^INSTRUMENTATION_STATUS: test=/ {
+      test_name = $0
+      sub(/^INSTRUMENTATION_STATUS: test=/, "", test_name)
+      sub(/\r$/, "", test_name)
+    }
+    /^INSTRUMENTATION_STATUS_CODE: -?[0-9]+\r?$/ {
+      if (test_class != "" && test_name != "") {
+        key = test_class "#" test_name
+        seen[key] = 1
+        if ($0 ~ /^INSTRUMENTATION_STATUS_CODE: -[34]\r?$/) {
+          skipped[key] = 1
+        }
+      }
+    }
+    END {
+      for (key in seen) {
+        if (!(key in skipped)) {
+          count++
+        }
+      }
+      if (length(seen) > 0) {
+        print count + 0
+      }
+    }
+  ' <<<"$output"
+}
+
 if ! install_device_apks; then
   fail_with_reason install install-command-failed "Failed to install Solin app or androidTest APK."
 fi
@@ -1027,12 +1065,19 @@ INSTRUMENTATION_SKIPPED_TESTS="$(instrumentation_skipped_tests_for "$TEST_OUTPUT
 INSTRUMENTATION_SKIPPED_TEST_COUNT="$(
   instrumentation_skipped_test_count_for "$INSTRUMENTATION_SKIPPED_TESTS"
 )"
-if [[ "$INSTRUMENTATION_TEST_COUNT" =~ ^[0-9]+$ &&
-  "$INSTRUMENTATION_SKIPPED_TEST_COUNT" =~ ^[0-9]+$ &&
-  "$INSTRUMENTATION_SKIPPED_TEST_COUNT" -le "$INSTRUMENTATION_TEST_COUNT" ]]; then
-  INSTRUMENTATION_EXECUTED_TEST_COUNT="$(
-    echo $((INSTRUMENTATION_TEST_COUNT - INSTRUMENTATION_SKIPPED_TEST_COUNT))
-  )"
+if [[ "$TEST_STATUS" -eq 0 ]] &&
+  instrumentation_output_succeeded "$TEST_OUTPUT" &&
+  ! instrumentation_output_failed "$TEST_OUTPUT"; then
+  # Complete success: every discovered test ran or was skipped.
+  if [[ "$INSTRUMENTATION_TEST_COUNT" =~ ^[0-9]+$ &&
+    "$INSTRUMENTATION_SKIPPED_TEST_COUNT" =~ ^[0-9]+$ &&
+    "$INSTRUMENTATION_SKIPPED_TEST_COUNT" -le "$INSTRUMENTATION_TEST_COUNT" ]]; then
+    INSTRUMENTATION_EXECUTED_TEST_COUNT="$(
+      echo $((INSTRUMENTATION_TEST_COUNT - INSTRUMENTATION_SKIPPED_TEST_COUNT))
+    )"
+  fi
+else
+  INSTRUMENTATION_EXECUTED_TEST_COUNT="$(instrumentation_attempted_test_count_for "$TEST_OUTPUT")"
 fi
 INSTRUMENTATION_SUCCEEDED=0
 if instrumentation_output_succeeded "$TEST_OUTPUT"; then

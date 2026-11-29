@@ -13,7 +13,7 @@ failed_target_for_reason() {
     unknown-argument|missing-*-argument)
       printf 'argument-parser'
       ;;
-    secret-pattern-detected|missing-scan-target)
+    secret-pattern-detected|missing-scan-target|scan-input-unreadable|scan-input-malformed)
       printf 'scan-target'
       ;;
     placement-trace-sensitive-field)
@@ -108,12 +108,8 @@ PATTERN='(-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|A
 
 for target in "${SCAN_TARGETS[@]}"; do
   [[ -e "$target" ]] || continue
-  while IFS= read -r finding; do
-    finding_path="${finding%%:*}"
-    finding_rest="${finding#*:}"
-    finding_line="${finding_rest%%:*}"
-    printf '%s:%s:secret-pattern-detected\n' "$finding_path" "$finding_line" >> "$TMP_FINDINGS"
-  done < <(grep -R -H -n -I -E "$PATTERN" "$target" \
+  set +e
+  grep_findings="$(grep -R -H -n -I -E "$PATTERN" "$target" \
     --exclude-dir=.git \
     --exclude-dir=.gradle \
     --exclude-dir=build \
@@ -129,8 +125,20 @@ for target in "${SCAN_TARGETS[@]}"; do
     --exclude='*.webp' \
     --exclude='privacy_scan.sh' \
     --exclude='scan_android_artifacts.sh' \
-    --exclude='verify_release_gate.sh' \
-    || true)
+    --exclude='verify_release_gate.sh')"
+  grep_status=$?
+  set -e
+  # grep exits 0 (match) or 1 (no match); 2+ means a requested input could not be read.
+  if [[ "$grep_status" -gt 1 ]]; then
+    printf '%s:0:scan-input-unreadable\n' "$target" >> "$TMP_FINDINGS"
+  fi
+  while IFS= read -r finding; do
+    [[ -n "$finding" ]] || continue
+    finding_path="${finding%%:*}"
+    finding_rest="${finding#*:}"
+    finding_line="${finding_rest%%:*}"
+    printf '%s:%s:secret-pattern-detected\n' "$finding_path" "$finding_line" >> "$TMP_FINDINGS"
+  done <<<"$grep_findings"
 done
 
 python3 - "${SCAN_TARGETS[@]}" >> "$TMP_FINDINGS" <<'PY'
@@ -297,24 +305,31 @@ def scan_json_value(path, line_number, value):
             scan_json_value(path, line_number, child)
 
 
+def emit_input_error(path, reason):
+    print(f"{path}:0:{reason}")
+
+
 def scan_json_file(path, text):
-    parsed_line = False
+    # Whole document first: a pretty-printed array may contain lines that parse alone.
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    else:
+        scan_json_value(path, 1, value)
+        return
+    # Otherwise JSONL: every nonblank line must parse, or the file fails closed.
+    parsed = []
     for line_number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
         try:
-            value = json.loads(line)
+            parsed.append((line_number, json.loads(line)))
         except json.JSONDecodeError:
-            continue
-        parsed_line = True
+            emit_input_error(path, "scan-input-malformed")
+            return
+    for line_number, value in parsed:
         scan_json_value(path, line_number, value)
-    if parsed_line:
-        return
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError:
-        return
-    scan_json_value(path, 1, value)
 
 
 def scan_kotlin_file(path, text):
@@ -342,6 +357,7 @@ for raw_target in sys.argv[1:]:
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
+            emit_input_error(path, "scan-input-unreadable")
             continue
         if path.suffix.lower() == ".kt":
             scan_kotlin_file(path, text)
@@ -354,6 +370,10 @@ if [[ "$FINDING_COUNT" -gt 0 ]]; then
   finding_reason="secret-pattern-detected"
   if grep -q ':placement-trace-sensitive-field:' "$TMP_FINDINGS"; then
     finding_reason="placement-trace-sensitive-field"
+  elif grep -q ':scan-input-unreadable$' "$TMP_FINDINGS"; then
+    finding_reason="scan-input-unreadable"
+  elif grep -q ':scan-input-malformed$' "$TMP_FINDINGS"; then
+    finding_reason="scan-input-malformed"
   fi
   write_report failed "$FINDING_COUNT" "$finding_reason"
   cat "$TMP_FINDINGS" >&2

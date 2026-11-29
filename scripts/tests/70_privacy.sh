@@ -54,6 +54,99 @@ UNSAFE_PLACEMENT_TRACE
   fi
 done
 
+PRETTY_ARRAY_TRACE_DIR="$TMP_DIR/privacy-pretty-array-trace"
+mkdir -p "$PRETTY_ARRAY_TRACE_DIR"
+cat > "$PRETTY_ARRAY_TRACE_DIR/placement-trace.json" <<'PRETTY_ARRAY_TRACE'
+[
+  {
+    "type": "ModelRuntimeInvocationStarted",
+    "schemaVersion": 1,
+    "runId": "run-1",
+    "placement": "Remote",
+    "prompt": "must-not-be-hidden"
+  },
+  1
+]
+PRETTY_ARRAY_TRACE
+expect_failure \
+  "privacy scan parses the whole pretty-printed JSON document before JSONL" \
+  scripts/privacy_scan.sh \
+    --report "$ARTIFACT_DIR/privacy-pretty-array-trace.properties" \
+    "$PRETTY_ARRAY_TRACE_DIR"
+assert_report_contains "$ARTIFACT_DIR/privacy-pretty-array-trace.properties" "status=failed"
+assert_report_contains "$ARTIFACT_DIR/privacy-pretty-array-trace.properties" "reason=placement-trace-sensitive-field"
+
+PARTIAL_JSONL_DIR="$TMP_DIR/privacy-partial-jsonl"
+mkdir -p "$PARTIAL_JSONL_DIR"
+printf '{"ok":1}\n{not json\n' > "$PARTIAL_JSONL_DIR/partial.jsonl"
+expect_failure \
+  "privacy scan fails closed when a JSONL line does not parse" \
+  scripts/privacy_scan.sh \
+    --report "$ARTIFACT_DIR/privacy-partial-jsonl.properties" \
+    "$PARTIAL_JSONL_DIR"
+assert_report_contains "$ARTIFACT_DIR/privacy-partial-jsonl.properties" "status=failed"
+
+UNDECODABLE_DIR="$TMP_DIR/privacy-undecodable"
+mkdir -p "$UNDECODABLE_DIR"
+printf '\377\376{"a":1}\n' > "$UNDECODABLE_DIR/trace.jsonl"
+expect_failure \
+  "privacy scan reports undecodable requested JSON input" \
+  scripts/privacy_scan.sh \
+    --report "$ARTIFACT_DIR/privacy-undecodable.properties" \
+    "$UNDECODABLE_DIR"
+assert_report_contains "$ARTIFACT_DIR/privacy-undecodable.properties" "status=failed"
+assert_report_contains "$ARTIFACT_DIR/privacy-undecodable.properties" "reason=scan-input-unreadable"
+
+# Deterministic read-error doubles (mode 000 is ineffective under root).
+PRIVACY_DOUBLE_DIR="$TMP_DIR/privacy-doubles"
+mkdir -p "$PRIVACY_DOUBLE_DIR/bin" "$PRIVACY_DOUBLE_DIR/py"
+cat > "$PRIVACY_DOUBLE_DIR/py/sitecustomize.py" <<'PRIVACY_SITECUSTOMIZE'
+import pathlib
+
+_real_read_text = pathlib.Path.read_text
+
+
+def _read_text(self, *args, **kwargs):
+    if self.name == "unreadable.json":
+        raise PermissionError(13, "Permission denied", str(self))
+    return _real_read_text(self, *args, **kwargs)
+
+
+pathlib.Path.read_text = _read_text
+PRIVACY_SITECUSTOMIZE
+REAL_GREP="$(command -v grep)"
+cat > "$PRIVACY_DOUBLE_DIR/bin/grep" <<PRIVACY_FAKE_GREP
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [[ "\$arg" == "-R" ]]; then
+    exit 2
+  fi
+done
+exec "$REAL_GREP" "\$@"
+PRIVACY_FAKE_GREP
+chmod +x "$PRIVACY_DOUBLE_DIR/bin/grep"
+UNREADABLE_DIR="$TMP_DIR/privacy-unreadable"
+mkdir -p "$UNREADABLE_DIR"
+printf '{"ok":1}\n' > "$UNREADABLE_DIR/unreadable.json"
+chmod 000 "$UNREADABLE_DIR/unreadable.json"
+expect_failure \
+  "privacy scan reports a JSON input that cannot be read" \
+  env PYTHONPATH="$PRIVACY_DOUBLE_DIR/py" \
+  scripts/privacy_scan.sh \
+    --report "$ARTIFACT_DIR/privacy-unreadable.properties" \
+    "$UNREADABLE_DIR"
+chmod 600 "$UNREADABLE_DIR/unreadable.json"
+assert_report_contains "$ARTIFACT_DIR/privacy-unreadable.properties" "status=failed"
+assert_report_contains "$ARTIFACT_DIR/privacy-unreadable.properties" "reason=scan-input-unreadable"
+expect_failure \
+  "privacy scan fails when grep cannot read a requested input" \
+  env PATH="$PRIVACY_DOUBLE_DIR/bin:$PATH" \
+  scripts/privacy_scan.sh \
+    --report "$ARTIFACT_DIR/privacy-grep-error.properties" \
+    "$SAFE_PRIVACY_DIR"
+assert_report_contains "$ARTIFACT_DIR/privacy-grep-error.properties" "status=failed"
+assert_report_contains "$ARTIFACT_DIR/privacy-grep-error.properties" "reason=scan-input-unreadable"
+
 UNSAFE_RECEIPT_TRACE_DIR="$TMP_DIR/privacy-receipt-trace-unknown-field"
 mkdir -p "$UNSAFE_RECEIPT_TRACE_DIR"
 cat > "$UNSAFE_RECEIPT_TRACE_DIR/receipt-trace.jsonl" <<'UNSAFE_RECEIPT_TRACE'
