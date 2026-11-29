@@ -5,8 +5,8 @@ import com.bytedance.zgx.solin.tool.ConfirmationPolicy
 import com.bytedance.zgx.solin.tool.RiskLevel
 import com.bytedance.zgx.solin.tool.ToolCapability
 import com.bytedance.zgx.solin.tool.ToolPermission
-import com.bytedance.zgx.solin.tool.ToolRequest
 import com.bytedance.zgx.solin.tool.ToolRegistry
+import com.bytedance.zgx.solin.tool.ToolRequest
 import com.bytedance.zgx.solin.tool.ToolSpec
 import com.bytedance.zgx.solin.tool.isRemoteModelPlanningEligible
 import org.junit.Assert.assertEquals
@@ -21,19 +21,19 @@ class SafetyPolicyTest {
     fun requiredConfirmationToolWaitsUntilUserConfirms() {
         val spec = toolSpec(
             riskLevel = RiskLevel.MediumDraftOrNavigation,
-            confirmationPolicy = ConfirmationPolicy.Required,
+            confirmationPolicy = ConfirmationPolicy.Required
         )
         val request = ToolRequest(toolName = spec.name)
 
         val beforeConfirmation = policy.evaluate(
             spec = spec,
             request = request,
-            context = SafetyContext(userConfirmed = false),
+            context = SafetyContext(userConfirmed = false)
         )
         val afterConfirmation = policy.evaluate(
             spec = spec,
             request = request,
-            context = SafetyContext(userConfirmed = true),
+            context = SafetyContext(userConfirmed = true)
         )
 
         assertEquals(SafetyOutcome.RequireConfirmation, beforeConfirmation.outcome)
@@ -45,13 +45,13 @@ class SafetyPolicyTest {
         val spec = toolSpec(
             riskLevel = RiskLevel.HighExternalSend,
             confirmationPolicy = ConfirmationPolicy.Optional,
-            permissions = setOf(ToolPermission.StartsExternalActivity),
+            permissions = setOf(ToolPermission.StartsExternalActivity)
         )
 
         val decision = policy.evaluate(
             spec = spec,
             request = ToolRequest(toolName = spec.name),
-            context = SafetyContext(userConfirmed = true),
+            context = SafetyContext(userConfirmed = true)
         )
 
         assertEquals(SafetyOutcome.Reject, decision.outcome)
@@ -62,13 +62,13 @@ class SafetyPolicyTest {
         val spec = toolSpec(
             riskLevel = RiskLevel.MediumDraftOrNavigation,
             confirmationPolicy = ConfirmationPolicy.Optional,
-            permissions = setOf(ToolPermission.SendsTextToExternalApp),
+            permissions = setOf(ToolPermission.SendsTextToExternalApp)
         )
 
         val decision = policy.evaluate(
             spec = spec,
             request = ToolRequest(toolName = spec.name),
-            context = SafetyContext(userConfirmed = true),
+            context = SafetyContext(userConfirmed = true)
         )
 
         assertEquals(SafetyOutcome.Reject, decision.outcome)
@@ -79,13 +79,13 @@ class SafetyPolicyTest {
         val spec = toolSpec(
             riskLevel = RiskLevel.LowReadOnly,
             confirmationPolicy = ConfirmationPolicy.Optional,
-            permissions = setOf(ToolPermission.ReadsDeviceContext, ToolPermission.ReadsContacts),
+            permissions = setOf(ToolPermission.ReadsDeviceContext, ToolPermission.ReadsContacts)
         )
 
         val decision = policy.evaluate(
             spec = spec,
             request = ToolRequest(toolName = spec.name),
-            context = SafetyContext(userConfirmed = true),
+            context = SafetyContext(userConfirmed = true)
         )
 
         assertEquals(SafetyOutcome.Reject, decision.outcome)
@@ -98,13 +98,13 @@ class SafetyPolicyTest {
                 val spec = toolSpec(
                     riskLevel = RiskLevel.LowReadOnly,
                     confirmationPolicy = confirmationPolicy,
-                    permissions = setOf(permission),
+                    permissions = setOf(permission)
                 )
 
                 val decision = policy.evaluate(
                     spec = spec,
                     request = ToolRequest(toolName = spec.name),
-                    context = SafetyContext(userConfirmed = true),
+                    context = SafetyContext(userConfirmed = true)
                 )
 
                 assertEquals("permission=$permission policy=$confirmationPolicy", SafetyOutcome.Reject, decision.outcome)
@@ -125,12 +125,12 @@ class SafetyPolicyTest {
             val beforeConfirmation = policy.evaluate(
                 spec = spec,
                 request = ToolRequest(toolName = spec.name),
-                context = SafetyContext(userConfirmed = false),
+                context = SafetyContext(userConfirmed = false)
             )
             val afterConfirmation = policy.evaluate(
                 spec = spec,
                 request = ToolRequest(toolName = spec.name),
-                context = SafetyContext(userConfirmed = true),
+                context = SafetyContext(userConfirmed = true)
             )
 
             assertEquals(spec.name, ConfirmationPolicy.Required, spec.confirmationPolicy)
@@ -148,9 +148,9 @@ class SafetyPolicyTest {
             spec = spec,
             request = ToolRequest(
                 toolName = MobileActionFunctions.WEB_SEARCH,
-                arguments = mapOf("query" to "北京天气怎么样"),
+                arguments = mapOf("query" to "北京天气怎么样")
             ),
-            context = SafetyContext(userConfirmed = false),
+            context = SafetyContext(userConfirmed = false)
         )
 
         assertEquals(SafetyOutcome.Allow, decision.outcome)
@@ -177,7 +177,7 @@ class SafetyPolicyTest {
             "search my credit card debt options",
             "look up my child's insurance claim",
             "search " + "sk-" + "1234567890abcdef1234567890abcdef",
-            "search AKIA1234567890ABCDEF",
+            "search AKIA1234567890ABCDEF"
         )
 
         sensitiveQueries.forEach { query ->
@@ -185,17 +185,17 @@ class SafetyPolicyTest {
                 spec = spec,
                 request = ToolRequest(
                     toolName = MobileActionFunctions.WEB_SEARCH,
-                    arguments = mapOf("query" to query),
+                    arguments = mapOf("query" to query)
                 ),
-                context = SafetyContext(userConfirmed = false),
+                context = SafetyContext(userConfirmed = false)
             )
             val afterConfirmation = policy.evaluate(
                 spec = spec,
                 request = ToolRequest(
                     toolName = MobileActionFunctions.WEB_SEARCH,
-                    arguments = mapOf("query" to query),
+                    arguments = mapOf("query" to query)
                 ),
-                context = SafetyContext(userConfirmed = true),
+                context = SafetyContext(userConfirmed = true)
             )
 
             assertEquals(query, SafetyOutcome.RequireConfirmation, beforeConfirmation.outcome)
@@ -227,13 +227,13 @@ class SafetyPolicyTest {
     fun isoToolTimeWindowsAreNotTreatedAsPhoneNumbersByOutboundGate() {
         assertFalse(
             policy.containsSensitivePersonalOrSecretContent(
-                "查忙闲 2026-06-01T09:00:00Z 到 2026-06-01T10:00:00Z",
-            ),
+                "查忙闲 2026-06-01T09:00:00Z 到 2026-06-01T10:00:00Z"
+            )
         )
         assertFalse(
             policy.containsSensitivePersonalOrSecretContent(
-                "calendar availability 2026-06-01T09:00:00Z to 2026-06-01T10:00:00Z",
-            ),
+                "calendar availability 2026-06-01T09:00:00Z to 2026-06-01T10:00:00Z"
+            )
         )
     }
 
@@ -247,7 +247,7 @@ class SafetyPolicyTest {
             "这款手机 1299 元值得买吗",
             "验证码 123456 多久过期",
             "比一下 123 456 789 三组数据",
-            "room 101 102 103 availability",
+            "room 101 102 103 availability"
         )
         nonSensitive.forEach { query ->
             assertFalse(query, policy.containsSensitivePersonalOrSecretContent(query))
@@ -260,7 +260,7 @@ class SafetyPolicyTest {
         val sensitive = listOf(
             "我的手机号是 13800138000，帮我总结",
             "电话 010-1234-5678 是谁的",
-            "call +1 415 555 2671 back",
+            "call +1 415 555 2671 back"
         )
         sensitive.forEach { query ->
             assertTrue(query, policy.containsSensitivePersonalOrSecretContent(query))
@@ -301,7 +301,7 @@ class SafetyPolicyTest {
     @Test
     fun detectSensitiveSnippetsShowsMatchedSpansButSkipsIsoTimeWindows() {
         val snippets = policy.detectSensitiveSnippets(
-            "我的手机号是 13800001111，会议安排在 2026-06-08T23:30:00",
+            "我的手机号是 13800001111，会议安排在 2026-06-08T23:30:00"
         )
 
         assertTrue(snippets.contains("13800001111"))
@@ -326,12 +326,12 @@ class SafetyPolicyTest {
             "-----BEGIN RSA PRIVATE KEY-----",
             "sk-" + "a".repeat(20),
             "110101199003071234",
-            "2020 2021 2022",
+            "2020 2021 2022"
         ).forEach { text ->
             assertEquals(
                 text,
                 policy.detectSensitiveCategories(text).isNotEmpty(),
-                policy.containsSensitivePersonalOrSecretContent(text),
+                policy.containsSensitivePersonalOrSecretContent(text)
             )
         }
     }
@@ -341,7 +341,7 @@ class SafetyPolicyTest {
         listOf(
             "My PASSWORD is hunter2" to "My PASSWORD",
             "MY THERAPIST said hi" to "MY THERAPIST",
-            "HOSPITAL NEAR ME" to "HOSPITAL NEAR ME",
+            "HOSPITAL NEAR ME" to "HOSPITAL NEAR ME"
         ).forEach { (text, expectedSnippet) ->
             assertTrue(text, policy.detectSensitiveCategories(text).isNotEmpty())
             val snippets = policy.detectSensitiveSnippets(text)
@@ -352,7 +352,7 @@ class SafetyPolicyTest {
     @Test
     fun maskSensitiveContentRedactsEmailPhoneAndSecretsButKeepsDidMask() {
         val result = policy.maskSensitiveContent(
-            "邮箱 a@b.com 手机 13800138000 密钥 AKIA1234567890ABCDEF",
+            "邮箱 a@b.com 手机 13800138000 密钥 AKIA1234567890ABCDEF"
         )
         assertTrue(result.didMask)
         assertFalse(result.maskedText.contains("a@b.com"))
@@ -465,7 +465,7 @@ class SafetyPolicyTest {
         listOf(
             MobileActionFunctions.DIAL_PHONE_NUMBER,
             MobileActionFunctions.COMPOSE_SMS,
-            MobileActionFunctions.CONTROL_MEDIA,
+            MobileActionFunctions.CONTROL_MEDIA
         ).forEach { toolName ->
             val spec = requireNotNull(registry.specFor(toolName))
             assertEquals(toolName, RiskLevel.MediumDraftOrNavigation, spec.riskLevel)
@@ -473,7 +473,7 @@ class SafetyPolicyTest {
             assertEquals(
                 toolName,
                 SafetyOutcome.RequireConfirmation,
-                policy.evaluate(spec, ToolRequest(toolName = toolName), SafetyContext(userConfirmed = false)).outcome,
+                policy.evaluate(spec, ToolRequest(toolName = toolName), SafetyContext(userConfirmed = false)).outcome
             )
         }
         // Dial/SMS drafts are never auto-confirmed; only the media key honors the user's opt-in bypass.
@@ -496,29 +496,27 @@ class SafetyPolicyTest {
             policy.evaluate(
                 calculator,
                 ToolRequest(toolName = calculator.name, arguments = mapOf("expression" to "1+1")),
-                SafetyContext(userConfirmed = false),
-            ).outcome,
+                SafetyContext(userConfirmed = false)
+            ).outcome
         )
     }
 
     private fun toolSpec(
         riskLevel: RiskLevel,
         confirmationPolicy: ConfirmationPolicy,
-        permissions: Set<ToolPermission> = emptySet(),
-    ): ToolSpec =
-        ToolSpec(
-            name = "test_tool",
-            title = "Test Tool",
-            description = "A test tool.",
-            inputSchemaJson = "{}",
-            capability = ToolCapability.ExternalNavigation,
-            permissions = permissions,
-            riskLevel = riskLevel,
-            confirmationPolicy = confirmationPolicy,
-        )
+        permissions: Set<ToolPermission> = emptySet()
+    ): ToolSpec = ToolSpec(
+        name = "test_tool",
+        title = "Test Tool",
+        description = "A test tool.",
+        inputSchemaJson = "{}",
+        capability = ToolCapability.ExternalNavigation,
+        permissions = permissions,
+        riskLevel = riskLevel,
+        confirmationPolicy = confirmationPolicy
+    )
 
-    private fun RiskLevel.requiresHardConfirmationForTest(): Boolean =
-        this == RiskLevel.HighExternalSend || this == RiskLevel.CriticalDeviceOrPayment
+    private fun RiskLevel.requiresHardConfirmationForTest(): Boolean = this == RiskLevel.HighExternalSend || this == RiskLevel.CriticalDeviceOrPayment
 
     private companion object {
         val boundaryPermissions = setOf(
@@ -535,7 +533,7 @@ class SafetyPolicyTest {
             ToolPermission.PerformsAccessibilityGesture,
             ToolPermission.RequiresMediaProjectionConsent,
             ToolPermission.ReadsDeviceContext,
-            ToolPermission.DispatchesMediaKeyEvent,
+            ToolPermission.DispatchesMediaKeyEvent
         )
     }
 }
