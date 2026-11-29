@@ -364,6 +364,7 @@ class SolinAccessibilityService : AccessibilityService() {
             )
         val scopedRef = SnapshotRefs.parse(target) != null
         if (!scopedRef && UiTargetResolver.kindForTarget(target) == UiTargetKind.SearchEntry) {
+            val initialFocused = root.findFocusedEditableForTyping()
             return@executeUiAction when (val result = focusSearchEditableFromEntry(root, target, timeoutMillis)) {
                 is EditableFocusResult.Found -> {
                     val alreadyFocused = result.node.refresh() &&
@@ -371,10 +372,15 @@ class SolinAccessibilityService : AccessibilityService() {
                         result.node.isFocused
                     if (!alreadyFocused) {
                         prepareEditableForTextInput(result.node)
-                        // Only the requested node's own focus counts; another focused editable must not.
-                        val focusedAfterTap = result.node.refresh() &&
-                            result.node.isSafeEditableForTyping() &&
-                            result.node.isFocused
+                        // The requested node, or a newly focused editable (e.g. a search field the tap
+                        // opened), counts; the editable that was already focused before the tap never does.
+                        val focusedAfterTap = (
+                            result.node.refresh() &&
+                                result.node.isSafeEditableForTyping() &&
+                                result.node.isFocused
+                            ) ||
+                            activeWindowRoot()?.findFocusedEditableForTyping()
+                                ?.let { isRecoveredEditableFocus(it, initialFocused) } == true
                         if (!focusedAfterTap) {
                             return@executeUiAction UiPrimitiveResult.failed(
                                 reason = "已点击搜索输入框，但未获得输入焦点",
@@ -1508,8 +1514,10 @@ class SolinAccessibilityService : AccessibilityService() {
                 id = "target_${targetNode.fingerprint().shortStableHash()}",
                 label = targetNode.nodeSearchLabel()
             )
+            val initialFocused = root.findFocusedEditableForTyping()
             activateCandidate(candidate)
-            waitForEditable(timeoutMillis)?.let { return EditableFocusResult.Found(it) }
+            waitForEditable(timeoutMillis, excludedNode = initialFocused)
+                ?.let { return EditableFocusResult.Found(it) }
         }
         return EditableFocusResult.Failed(
             reason = "未找到可输入目标：$normalizedTarget",
@@ -1527,6 +1535,7 @@ class SolinAccessibilityService : AccessibilityService() {
             candidate.matchesCurrentWindow(root) &&
                 (target.isNullOrBlank() || candidate.matchesTargetText(target))
         } ?: return null
+        val initialFocused = root.findFocusedEditableForTyping()
         if (!dispatchTapGesture(safeHint.bounds.centerX, safeHint.bounds.centerY)) {
             return EditableFocusResult.Failed(
                 reason = "OCR 输入目标点击未被系统接受：${safeHint.text.ifBlank { target.orEmpty() }}",
@@ -1534,9 +1543,12 @@ class SolinAccessibilityService : AccessibilityService() {
             )
         }
         sleepForUiIdle(DEFAULT_POST_ACTION_WAIT_MILLIS)
-        waitForEditable(timeoutMillis)?.let { return EditableFocusResult.Found(it) }
+        waitForEditable(timeoutMillis, excludedNode = initialFocused)
+            ?.let { return EditableFocusResult.Found(it) }
         val refreshedRoot = activeWindowRoot() ?: root
-        refreshedRoot.findFocusedEditableForTyping()?.let { return EditableFocusResult.Found(it) }
+        refreshedRoot.findFocusedEditableForTyping()
+            ?.takeIf { isRecoveredEditableFocus(it, initialFocused) }
+            ?.let { return EditableFocusResult.Found(it) }
         return EditableFocusResult.Failed(
             reason = "已根据 OCR 证据点击目标：${safeHint.text.ifBlank { target.orEmpty() }}，但未出现可输入文本框",
             failureKind = UiActionFailureKind.EditableNotFound
@@ -1548,7 +1560,7 @@ class SolinAccessibilityService : AccessibilityService() {
         target: String,
         timeoutMillis: Long
     ): EditableFocusResult {
-        val initiallyFocusedFingerprint = initialRoot.findFocusedEditableForTyping()?.fingerprint()
+        val initiallyFocused = initialRoot.findFocusedEditableForTyping()
         var currentRoot = initialRoot
         val attemptedFingerprints = mutableSetOf<String>()
         var matchedCandidates = 0
@@ -1587,15 +1599,15 @@ class SolinAccessibilityService : AccessibilityService() {
                 return@repeat
             }
             activatedCandidates += 1
-            waitForEditable(perAttemptWaitMillis, excludedFingerprint = initiallyFocusedFingerprint)
+            waitForEditable(perAttemptWaitMillis, excludedNode = initiallyFocused)
                 ?.let { return EditableFocusResult.Found(it) }
             val refreshedRoot = activeWindowRoot() ?: currentRoot
             refreshedRoot.findFocusedEditableForTyping()
-                ?.takeIf { node -> initiallyFocusedFingerprint == null || node.fingerprint() != initiallyFocusedFingerprint }
+                ?.takeIf { node -> isRecoveredEditableFocus(node, initiallyFocused) }
                 ?.let { return EditableFocusResult.Found(it) }
             if (dismissTransientSearchOverlay(refreshedRoot)) {
                 attemptedFingerprints -= candidateFingerprint
-                waitForEditable(perAttemptWaitMillis, excludedFingerprint = initiallyFocusedFingerprint)
+                waitForEditable(perAttemptWaitMillis, excludedNode = initiallyFocused)
                     ?.let { return EditableFocusResult.Found(it) }
             }
             currentRoot = activeWindowRoot() ?: refreshedRoot
@@ -1616,7 +1628,7 @@ class SolinAccessibilityService : AccessibilityService() {
 
     private fun waitForEditable(
         timeoutMillis: Long,
-        excludedFingerprint: String? = null
+        excludedNode: AccessibilityNodeInfo? = null
     ): AccessibilityNodeInfo? {
         val waitMillis = timeoutMillis
             .coerceAtMost(MAX_SEARCH_ENTRY_FOCUS_WAIT_MILLIS)
@@ -1625,7 +1637,7 @@ class SolinAccessibilityService : AccessibilityService() {
         do {
             if (Thread.currentThread().isInterrupted) throw InterruptedException("UI action cancelled")
             activeWindowRoot()?.findFocusedEditableForTyping()
-                ?.takeIf { node -> excludedFingerprint == null || node.fingerprint() != excludedFingerprint }
+                ?.takeIf { node -> isRecoveredEditableFocus(node, excludedNode) }
                 ?.let { return it }
             sleepForUiIdle(SEARCH_ENTRY_FOCUS_POLL_MILLIS)
         } while (System.currentTimeMillis() < deadline)
@@ -1879,6 +1891,15 @@ class SolinAccessibilityService : AccessibilityService() {
         private fun Long.uiActionHardTimeout(): Long = uiActionHardTimeoutMillis(this)
     }
 }
+
+/**
+ * A focused editable found after a focus-seeking action counts as recovered focus only if it is not the
+ * editable that was already focused before the action (node identity, not fingerprint: bounds/text reflow
+ * changes a fingerprint). Defends against reporting success for requested editable A and then typing into an
+ * unrelated, previously focused editable B, while still accepting a newly opened field C.
+ */
+internal fun <T : Any> isRecoveredEditableFocus(candidate: T, initiallyFocused: T?): Boolean =
+    initiallyFocused == null || candidate != initiallyFocused
 
 /**
  * Outer watchdog budget for a UI action whose model-requested inner timeout is [requestedTimeoutMillis].

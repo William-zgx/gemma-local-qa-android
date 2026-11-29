@@ -280,27 +280,61 @@ class SolinAccessibilityServiceBehaviorTest {
         )
     }
 
+    // Node identity is modelled with plain objects: AccessibilityNodeInfo equality is identity-like and the
+    // JVM harness cannot build real trees. Physical node behaviour stays pending (docs/phone_acceptance.md).
+    private class FakeEditable(val name: String)
+
+    @Test
+    fun recoveredFocusExcludesTheEditableThatWasFocusedBeforeTheAction() {
+        val initialB = FakeEditable("B")
+        assertFalse(isRecoveredEditableFocus(initialB, initialB))
+    }
+
+    @Test
+    fun recoveredFocusAcceptsANewlyFocusedEditableOpenedByTheTap() {
+        assertTrue(isRecoveredEditableFocus(FakeEditable("C"), FakeEditable("B")))
+    }
+
+    @Test
+    fun recoveredFocusAcceptsAnyFocusedEditableWhenNothingWasFocusedBefore() {
+        assertTrue(isRecoveredEditableFocus(FakeEditable("C"), null))
+    }
+
+    private fun serviceSource(): String = listOf(
+        java.io.File("src/main/java/com/bytedance/zgx/solin/device/SolinAccessibilityService.kt"),
+        java.io.File("app/src/main/java/com/bytedance/zgx/solin/device/SolinAccessibilityService.kt")
+    ).first { it.isFile }.readText()
+
     /**
-     * Two-editable regression: search editable A was requested but stays unfocused while unrelated editable B
-     * holds focus. Node trees need a device, so this pins the source: the tap success check may only trust the
-     * requested node's own refreshed focus, never any focused editable in the active window (which would report
-     * success and let a later targetless ui_type_text type into B).
+     * Search tap: A requested but unfocused, B was focused before. Success may come from A's own focus or a
+     * focused editable that is not the recorded initial node, never from B and never by fingerprint.
      */
     @Test
-    fun searchInputFocusSuccessRequiresRequestedNodeNotAnyFocusedEditable() {
-        val source = listOf(
-            java.io.File("src/main/java/com/bytedance/zgx/solin/device/SolinAccessibilityService.kt"),
-            java.io.File("app/src/main/java/com/bytedance/zgx/solin/device/SolinAccessibilityService.kt")
-        ).first { it.isFile }.readText()
-
-        val tapBranch = source
+    fun searchTapRecordsInitialFocusAndExcludesItByNodeIdentity() {
+        val tapBranch = serviceSource()
             .substringAfter("UiTargetResolver.kindForTarget(target) == UiTargetKind.SearchEntry")
             .substringBefore("val match = root.findTargetCandidate(target, snapshot = published)")
-        assertTrue(tapBranch.contains("已聚焦搜索输入框"))
+        assertTrue(tapBranch.contains("val initialFocused = root.findFocusedEditableForTyping()"))
+        assertTrue(tapBranch.contains("isRecoveredEditableFocus(it, initialFocused)"))
+        assertFalse(tapBranch.contains("fingerprint"))
         assertTrue(tapBranch.contains("已点击搜索输入框，但未获得输入焦点"))
-        assertFalse(
-            "Search-input focus must not accept an unrelated focused editable as success",
-            tapBranch.contains("findFocusedEditableForTyping()")
-        )
+    }
+
+    @Test
+    fun ocrAndNonSearchRecoveryPathsExcludeTheInitiallyFocusedEditable() {
+        val source = serviceSource()
+        val ocr = source.substringAfter("private fun focusEditableFromOcrGrounding(")
+            .substringBefore("private fun focusSearchEditableFromEntry(")
+        assertTrue(ocr.contains("val initialFocused = root.findFocusedEditableForTyping()"))
+        assertTrue(ocr.contains("waitForEditable(timeoutMillis, excludedNode = initialFocused)"))
+        assertTrue(ocr.contains("isRecoveredEditableFocus(it, initialFocused)"))
+
+        val nonSearch = source.substringAfter("val targetNode = root.findTargetCandidate(normalizedTarget)?.node")
+            .substringBefore("private fun focusEditableFromOcrGrounding(")
+        assertTrue(nonSearch.contains("waitForEditable(timeoutMillis, excludedNode = initialFocused)"))
+
+        val wait = source.substringAfter("private fun waitForEditable(").substringBefore("private fun throwIfInterrupted")
+        assertTrue(wait.contains("isRecoveredEditableFocus(node, excludedNode)"))
+        assertFalse(source.contains("excludedFingerprint"))
     }
 }
