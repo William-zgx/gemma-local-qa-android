@@ -42,83 +42,65 @@ import kotlinx.coroutines.withTimeout
  * - Response payloads are size-capped and never written to logcat (they may contain private data).
  * - Binder is an on-device IPC channel (no network/TLS involved); data sent to the server still
  *   leaves Solin's trust boundary, which callers treat as leaving the device.
+ * - Every bind attempt is its own [ServiceConnection]; reset/close/timeout retire it, so a late
+ *   callback from a retired attempt cannot reinstall a binder or tear down a newer attempt.
  */
-class BinderMcpTransport(
-    private val context: Context,
-    private val component: ComponentName,
-    private val requestTimeoutMs: Long = McpProtocol.DEFAULT_REQUEST_TIMEOUT_MS
+class BinderMcpTransport internal constructor(
+    override val serverId: String,
+    private val requestTimeoutMs: Long,
+    private val platform: BinderMcpPlatform,
 ) : McpTransport {
 
-    override val serverId: String = component.flattenToShortString()
+    constructor(
+        context: Context,
+        component: ComponentName,
+        requestTimeoutMs: Long = McpProtocol.DEFAULT_REQUEST_TIMEOUT_MS,
+    ) : this(
+        component.flattenToShortString(),
+        requestTimeoutMs,
+        AndroidBinderMcpPlatform(context, component),
+    )
 
     private val stateLock = Any()
 
-    @Volatile private var expectedServerUid: Int? = null
-
-    @Volatile private var replyMessenger: Messenger? = null
-
-    @Volatile private var service: Messenger? = null
-
-    @Volatile private var bound = false
-
-    @Volatile private var bindRequested = false
+    /**
+     * The one live bind attempt; guarded by [stateLock]. Callbacks of any other attempt are
+     * recognised by identity and ignored.
+     */
+    private var active: Attempt? = null
 
     /** Pending in-flight requests keyed by id; guarded by [stateLock]. */
     private val pending = mutableMapOf<Long, CompletableDeferred<McpResponse>>()
 
-    /** Completes once [conn] gets [ServiceConnection.onServiceConnected]. */
-    private var connectDeferred: CompletableDeferred<Boolean>? = null
     private val connectMutex = Mutex()
 
-    private val incomingHandler = object : Handler(Looper.getMainLooper()) {
-        override fun handleMessage(msg: Message) {
-            if (msg.what != MSG_RESPONSE) {
-                super.handleMessage(msg)
-                return
-            }
-            val expectedUid = expectedServerUid
-            if (expectedUid == null || msg.sendingUid != expectedUid) {
-                solinW(TAG, "dropping MCP reply from unexpected uid for $serverId")
-                return
-            }
-            val json = runCatching { msg.data?.getString("json") }.getOrNull() ?: return
-            if (json.length > MAX_RESPONSE_CHARS) {
-                solinW(TAG, "dropping oversized MCP reply from $serverId")
-                return
-            }
-            handleIncomingResponse(json)
-        }
-    }
+    /** Endpoint of the active attempt once connected; written only under [stateLock]. */
+    @Volatile private var connectedEndpoint: McpEndpoint? = null
 
-    private val conn = object : ServiceConnection {
+    private inner class Attempt(val serverUid: Int) : ServiceConnection {
+        val connected = CompletableDeferred<Boolean>()
+
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            if (binder == null) {
-                synchronized(stateLock) {
-                    bound = false
-                    connectDeferred?.complete(false)
-                    connectDeferred = null
-                }
-                return
-            }
             synchronized(stateLock) {
-                service = Messenger(binder)
-                replyMessenger = Messenger(incomingHandler)
-                bound = true
-                connectDeferred?.complete(true)
-                connectDeferred = null
+                if (active !== this) return
+                if (binder == null) {
+                    connectedEndpoint = null
+                    connected.complete(false)
+                    return
+                }
+                connectedEndpoint = platform.open(binder) { uid, json -> onReply(this, uid, json) }
+                connected.complete(true)
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             val toFail: List<CompletableDeferred<McpResponse>>
             synchronized(stateLock) {
-                bound = false
-                service = null
-                replyMessenger = null
+                if (active !== this) return
+                connectedEndpoint = null
                 toFail = pending.values.toList()
                 pending.clear()
-                connectDeferred?.complete(false)
-                connectDeferred = null
+                connected.complete(false)
             }
             toFail.forEach {
                 it.completeExceptionally(RemoteException("MCP server disconnected: $serverId"))
@@ -128,6 +110,19 @@ class BinderMcpTransport(
         override fun onBindingDied(name: ComponentName?) {
             onServiceDisconnected(name)
         }
+    }
+
+    private fun onReply(attempt: Attempt, uid: Int, json: String) {
+        val accepted = synchronized(stateLock) { active === attempt && uid == attempt.serverUid }
+        if (!accepted) {
+            solinW(TAG, "dropping MCP reply from unexpected source for $serverId")
+            return
+        }
+        if (json.length > MAX_RESPONSE_CHARS) {
+            solinW(TAG, "dropping oversized MCP reply from $serverId")
+            return
+        }
+        handleIncomingResponse(json)
     }
 
     private fun handleIncomingResponse(json: String) {
@@ -152,59 +147,61 @@ class BinderMcpTransport(
      * caller performs the actual bind.
      */
     override suspend fun connect(): Boolean {
-        if (bound) return true
+        if (isConnected()) return true
         connectMutex.withLock {
-            if (bound) return true
-            if (!McpServerVerifier.isTrustedServer(context, component)) {
+            if (isConnected()) return true
+            if (!platform.isTrustedServer()) {
                 solinW(TAG, "refusing to bind untrusted MCP server $serverId")
                 return false
             }
-            expectedServerUid = McpServerVerifier.serverUid(context, component) ?: return false
-            val deferred = CompletableDeferred<Boolean>()
-            synchronized(stateLock) {
-                connectDeferred = deferred
+            val uid = platform.serverUid() ?: return false
+            val attempt = Attempt(uid)
+            val stale = synchronized(stateLock) {
+                val previous = active
+                active = attempt
+                previous
             }
-            val intent = Intent(ACTION_MCP_SERVER).setComponent(component)
+            // An earlier attempt that lost its service still holds a connection record.
+            stale?.let { runCatching { platform.unbind(it) } }
             val bindOk = try {
-                bindRequested = true
-                context.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+                platform.bind(attempt)
             } catch (t: SecurityException) {
                 solinW(TAG, "bind denied for $serverId")
                 false
             }
             if (!bindOk) {
                 // bindService may still hold a connection record after returning false.
-                resetFailedBindLocked()
+                retire(attempt)
                 return false
             }
             return try {
-                withTimeout(requestTimeoutMs) { deferred.await() }
+                withTimeout(requestTimeoutMs) { attempt.connected.await() }
             } catch (t: TimeoutCancellationException) {
                 solinW(TAG, "bind timed out for $serverId")
-                resetFailedBindLocked()
+                retire(attempt)
                 false
             } catch (t: kotlinx.coroutines.CancellationException) {
-                resetFailedBindLocked()
+                retire(attempt)
                 throw t
             }
         }
     }
 
-    private fun resetFailedBindLocked() {
-        runCatching { context.unbindService(conn) }
-        bindRequested = false
+    /** Invalidates [attempt] so its late callbacks are ignored, then drops its connection. */
+    private fun retire(attempt: Attempt) {
         synchronized(stateLock) {
-            bound = false
-            service = null
-            replyMessenger = null
-            connectDeferred = null
+            if (active === attempt) {
+                active = null
+                connectedEndpoint = null
+            }
         }
+        runCatching { platform.unbind(attempt) }
     }
 
-    override fun isConnected(): Boolean = bound
+    override fun isConnected(): Boolean = connectedEndpoint != null
 
     override suspend fun request(request: McpRequest): McpResponse {
-        check(bound) { "not connected to $serverId" }
+        check(isConnected()) { "not connected to $serverId" }
         require(request.id != 0L) { "request id must be non-zero; use notify() for notifications" }
         val def = CompletableDeferred<McpResponse>()
         synchronized(stateLock) {
@@ -226,7 +223,7 @@ class BinderMcpTransport(
     }
 
     override suspend fun notify(method: String, params: Map<String, Any?>?) {
-        if (!bound) {
+        if (!isConnected()) {
             solinW(TAG, "dropping notification $method; not connected to $serverId")
             return
         }
@@ -236,14 +233,8 @@ class BinderMcpTransport(
     }
 
     private fun sendJson(json: String, waitForReply: Boolean) {
-        val svc = service ?: throw RemoteException("MCP service not bound: $serverId")
-        val msg = Message.obtain(null, MSG_REQUEST)
-        msg.data = Bundle().apply { putString("json", json) }
-        if (waitForReply) {
-            msg.replyTo = replyMessenger
-                ?: throw RemoteException("MCP reply messenger not ready: $serverId")
-        }
-        svc.send(msg)
+        val ep = connectedEndpoint ?: throw RemoteException("MCP service not bound: $serverId")
+        ep.send(json, waitForReply)
     }
 
     override fun close() {
@@ -251,26 +242,85 @@ class BinderMcpTransport(
         synchronized(stateLock) {
             toCancel = pending.values.toList()
             pending.clear()
-            if (bound || bindRequested) {
-                bound = false
-                bindRequested = false
-                runCatching { context.unbindService(conn) }
+            val old = active
+            active = null
+            connectedEndpoint = null
+            if (old != null) {
+                old.connected.complete(false)
+                runCatching { platform.unbind(old) }
             }
-            service = null
-            replyMessenger = null
-            connectDeferred?.complete(false)
-            connectDeferred = null
         }
         toCancel.forEach { it.cancel() }
     }
 
     companion object {
         private const val TAG = "BinderMcpTransport"
-        private const val MSG_REQUEST = 0
-        private const val MSG_RESPONSE = 1
-        private const val ACTION_MCP_SERVER = McpServerVerifier.ACTION_MCP_SERVER
 
         /** Upper bound for one JSON reply; larger replies are dropped (request then times out). */
         private const val MAX_RESPONSE_CHARS = 512 * 1024
+    }
+}
+
+/** Outbound half of one established Binder connection. */
+internal interface McpEndpoint {
+    @Throws(RemoteException::class)
+    fun send(json: String, waitForReply: Boolean)
+}
+
+/** Android-facing seam of [BinderMcpTransport]; faked in JVM tests. */
+internal interface BinderMcpPlatform {
+    fun isTrustedServer(): Boolean
+
+    fun serverUid(): Int?
+
+    fun bind(connection: ServiceConnection): Boolean
+
+    fun unbind(connection: ServiceConnection)
+
+    /** Wraps [binder]; replies are delivered on the main thread as (sendingUid, json). */
+    fun open(binder: IBinder, onReply: (Int, String) -> Unit): McpEndpoint
+}
+
+private class AndroidBinderMcpPlatform(
+    private val context: Context,
+    private val component: ComponentName,
+) : BinderMcpPlatform {
+    override fun isTrustedServer(): Boolean = McpServerVerifier.isTrustedServer(context, component)
+
+    override fun serverUid(): Int? = McpServerVerifier.serverUid(context, component)
+
+    override fun bind(connection: ServiceConnection): Boolean {
+        val intent = Intent(McpServerVerifier.ACTION_MCP_SERVER).setComponent(component)
+        return context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+    }
+
+    override fun unbind(connection: ServiceConnection) = context.unbindService(connection)
+
+    override fun open(binder: IBinder, onReply: (Int, String) -> Unit): McpEndpoint {
+        val service = Messenger(binder)
+        val handler = object : Handler(Looper.getMainLooper()) {
+            override fun handleMessage(msg: Message) {
+                if (msg.what != MSG_RESPONSE) {
+                    super.handleMessage(msg)
+                    return
+                }
+                val json = runCatching { msg.data?.getString("json") }.getOrNull() ?: return
+                onReply(msg.sendingUid, json)
+            }
+        }
+        val replyTo = Messenger(handler)
+        return object : McpEndpoint {
+            override fun send(json: String, waitForReply: Boolean) {
+                val msg = Message.obtain(null, MSG_REQUEST)
+                msg.data = Bundle().apply { putString("json", json) }
+                if (waitForReply) msg.replyTo = replyTo
+                service.send(msg)
+            }
+        }
+    }
+
+    private companion object {
+        const val MSG_REQUEST = 0
+        const val MSG_RESPONSE = 1
     }
 }
