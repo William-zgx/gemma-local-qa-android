@@ -17,7 +17,7 @@ import java.lang.reflect.Proxy
 @OptIn(ExperimentalCoroutinesApi::class)
 class BinderMcpTransportTest {
 
-    private class FakeEndpoint(val binder: IBinder) : McpEndpoint {
+    private class FakeEndpoint : McpEndpoint {
         val sent = mutableListOf<String>()
 
         override fun send(json: String, waitForReply: Boolean) {
@@ -31,7 +31,9 @@ class BinderMcpTransportTest {
         val endpoints = mutableListOf<FakeEndpoint>()
         val replySinks = mutableListOf<(Int, String) -> Unit>()
 
-        override fun isTrustedServer(): Boolean = true
+        var trusted = true
+
+        override fun isTrustedServer(): Boolean = trusted
 
         override fun serverUid(): Int = SERVER_UID
 
@@ -46,7 +48,7 @@ class BinderMcpTransportTest {
 
         override fun open(binder: IBinder, onReply: (Int, String) -> Unit): McpEndpoint {
             replySinks += onReply
-            return FakeEndpoint(binder).also { endpoints += it }
+            return FakeEndpoint().also { endpoints += it }
         }
     }
 
@@ -210,6 +212,112 @@ class BinderMcpTransportTest {
         old.onServiceDisconnected(null)
         assertTrue(transport.isConnected())
         assertEquals(2, platform.endpoints.size)
+
+        val response = async { transport.request(McpRequest(id = 11, method = "ping")) }
+        runCurrent()
+        assertTrue(platform.endpoints[0].sent.isEmpty())
+        assertEquals(1, platform.endpoints[1].sent.size)
+        platform.replySinks[1].invoke(SERVER_UID, """{"jsonrpc":"2.0","id":11,"result":{}}""")
+        assertEquals(11L, response.await().id)
+    }
+
+    @Test
+    fun nullBinderFailsConnectAndUnbinds() = runTest {
+        val platform = FakePlatform()
+        val transport = transport(platform)
+        val connecting = async { transport.connect() }
+        runCurrent()
+        val conn = platform.bound.single()
+
+        conn.onServiceConnected(null, null)
+
+        assertFalse(connecting.await())
+        assertTrue(platform.unbound.contains(conn))
+        assertFalse(transport.isConnected())
+    }
+
+    @Test
+    fun closeDuringBindLeavesNothingBoundAfterConnectReturns() = runTest {
+        val platform = FakePlatform()
+        val transport = transport(platform)
+        val connecting = async { transport.connect() }
+        runCurrent()
+        val conn = platform.bound.single()
+
+        transport.close()
+
+        assertFalse(connecting.await())
+        assertTrue(platform.unbound.contains(conn))
+        assertFalse(transport.isConnected())
+    }
+
+    @Test
+    fun untrustedServerIsNeverBound() = runTest {
+        val platform = FakePlatform().apply { trusted = false }
+        val transport = transport(platform)
+
+        assertFalse(transport.connect())
+
+        assertTrue(platform.bound.isEmpty())
+        assertFalse(transport.isConnected())
+    }
+
+    @Test
+    fun correctUidReplyAfterCloseIsDropped() = runTest {
+        val platform = FakePlatform()
+        val transport = transport(platform, timeoutMs = 500)
+        val connecting = async { transport.connect() }
+        runCurrent()
+        platform.bound.single().onServiceConnected(null, fakeBinder())
+        assertTrue(connecting.await())
+        val response = async { runCatching { transport.request(McpRequest(id = 5, method = "ping")) } }
+        runCurrent()
+
+        transport.close()
+        platform.replySinks.single().invoke(SERVER_UID, """{"jsonrpc":"2.0","id":5,"result":{}}""")
+
+        assertTrue(response.await().isFailure)
+    }
+
+    @Test
+    fun correctUidReplyFromRetiredAttemptIsDropped() = runTest {
+        val platform = FakePlatform()
+        val transport = transport(platform, timeoutMs = 100)
+        val first = async { transport.connect() }
+        runCurrent()
+        platform.bound.single().onServiceConnected(null, fakeBinder())
+        assertTrue(first.await())
+        platform.bound.single().onServiceDisconnected(null)
+        val second = async { transport.connect() }
+        runCurrent()
+        platform.bound[1].onServiceConnected(null, fakeBinder())
+        assertTrue(second.await())
+        val response = async { runCatching { transport.request(McpRequest(id = 6, method = "ping")) } }
+        runCurrent()
+
+        platform.replySinks.first().invoke(SERVER_UID, """{"jsonrpc":"2.0","id":6,"result":{}}""")
+        assertTrue(response.isActive)
+        platform.replySinks.last().invoke(SERVER_UID, """{"jsonrpc":"2.0","id":6,"result":{}}""")
+        assertTrue(response.await().isSuccess)
+    }
+
+    @Test
+    fun currentDisconnectFailsPendingRequests() = runTest {
+        val platform = FakePlatform()
+        val transport = transport(platform, timeoutMs = 10_000)
+        val connecting = async { transport.connect() }
+        runCurrent()
+        val conn = platform.bound.single()
+        conn.onServiceConnected(null, fakeBinder())
+        assertTrue(connecting.await())
+        val response = async { runCatching { transport.request(McpRequest(id = 8, method = "ping")) } }
+        runCurrent()
+
+        conn.onServiceDisconnected(null)
+
+        val failure = response.await().exceptionOrNull()
+        assertTrue(failure is android.os.RemoteException)
+        assertFalse(transport.isConnected())
     }
 
     private companion object {

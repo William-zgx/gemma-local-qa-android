@@ -67,28 +67,28 @@ class BinderMcpTransport internal constructor(
      * The one live bind attempt; guarded by [stateLock]. Callbacks of any other attempt are
      * recognised by identity and ignored.
      */
-    private var active: Attempt? = null
+    @Volatile private var active: Attempt? = null
 
     /** Pending in-flight requests keyed by id; guarded by [stateLock]. */
     private val pending = mutableMapOf<Long, CompletableDeferred<McpResponse>>()
 
     private val connectMutex = Mutex()
 
-    /** Endpoint of the active attempt once connected; written only under [stateLock]. */
-    @Volatile private var connectedEndpoint: McpEndpoint? = null
-
     private inner class Attempt(val serverUid: Int) : ServiceConnection {
         val connected = CompletableDeferred<Boolean>()
+
+        /** Set once this attempt's service is connected; written only under [stateLock]. */
+        @Volatile var endpoint: McpEndpoint? = null
 
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             synchronized(stateLock) {
                 if (active !== this) return
                 if (binder == null) {
-                    connectedEndpoint = null
+                    endpoint = null
                     connected.complete(false)
                     return
                 }
-                connectedEndpoint = platform.open(binder) { uid, json -> onReply(this, uid, json) }
+                endpoint = platform.open(binder) { uid, json -> onReply(this, uid, json) }
                 connected.complete(true)
             }
         }
@@ -97,7 +97,7 @@ class BinderMcpTransport internal constructor(
             val toFail: List<CompletableDeferred<McpResponse>>
             synchronized(stateLock) {
                 if (active !== this) return
-                connectedEndpoint = null
+                endpoint = null
                 toFail = pending.values.toList()
                 pending.clear()
                 connected.complete(false)
@@ -175,7 +175,10 @@ class BinderMcpTransport internal constructor(
                 return false
             }
             return try {
-                withTimeout(requestTimeoutMs) { attempt.connected.await() }
+                withTimeout(requestTimeoutMs) { attempt.connected.await() }.also { ok ->
+                    // Closed or null-binder outcomes must not leave BIND_AUTO_CREATE bound.
+                    if (!ok) retire(attempt)
+                }
             } catch (t: TimeoutCancellationException) {
                 solinW(TAG, "bind timed out for $serverId")
                 retire(attempt)
@@ -190,15 +193,12 @@ class BinderMcpTransport internal constructor(
     /** Invalidates [attempt] so its late callbacks are ignored, then drops its connection. */
     private fun retire(attempt: Attempt) {
         synchronized(stateLock) {
-            if (active === attempt) {
-                active = null
-                connectedEndpoint = null
-            }
+            if (active === attempt) active = null
         }
         runCatching { platform.unbind(attempt) }
     }
 
-    override fun isConnected(): Boolean = connectedEndpoint != null
+    override fun isConnected(): Boolean = active?.endpoint != null
 
     override suspend fun request(request: McpRequest): McpResponse {
         check(isConnected()) { "not connected to $serverId" }
@@ -233,22 +233,22 @@ class BinderMcpTransport internal constructor(
     }
 
     private fun sendJson(json: String, waitForReply: Boolean) {
-        val ep = connectedEndpoint ?: throw RemoteException("MCP service not bound: $serverId")
+        val ep = active?.endpoint ?: throw RemoteException("MCP service not bound: $serverId")
         ep.send(json, waitForReply)
     }
 
     override fun close() {
         val toCancel: List<CompletableDeferred<McpResponse>>
+        val old: Attempt?
         synchronized(stateLock) {
             toCancel = pending.values.toList()
             pending.clear()
-            val old = active
+            old = active
             active = null
-            connectedEndpoint = null
-            if (old != null) {
-                old.connected.complete(false)
-                runCatching { platform.unbind(old) }
-            }
+        }
+        old?.let {
+            it.connected.complete(false)
+            runCatching { platform.unbind(it) }
         }
         toCancel.forEach { it.cancel() }
     }
