@@ -2,6 +2,7 @@ package com.bytedance.zgx.solin.mcp
 
 import android.content.ServiceConnection
 import android.os.IBinder
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -12,7 +13,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.reflect.Proxy
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BinderMcpTransportTest {
@@ -52,14 +52,12 @@ class BinderMcpTransportTest {
         }
     }
 
-    private fun fakeBinder(): IBinder =
-        Proxy.newProxyInstance(
-            IBinder::class.java.classLoader,
-            arrayOf(IBinder::class.java),
-        ) { _, _, _ -> null } as IBinder
+    private fun fakeBinder(): IBinder = Proxy.newProxyInstance(
+        IBinder::class.java.classLoader,
+        arrayOf(IBinder::class.java)
+    ) { _, _, _ -> null } as IBinder
 
-    private fun transport(platform: FakePlatform, timeoutMs: Long = 1_000) =
-        BinderMcpTransport("test/.Server", timeoutMs, platform)
+    private fun transport(platform: FakePlatform, timeoutMs: Long = 1_000) = BinderMcpTransport("test/.Server", timeoutMs, platform)
 
     @Test
     fun normalConnectAndRequestRoundTrip() = runTest {

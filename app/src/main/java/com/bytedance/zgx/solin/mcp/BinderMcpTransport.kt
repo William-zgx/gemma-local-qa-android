@@ -48,17 +48,17 @@ import kotlinx.coroutines.withTimeout
 class BinderMcpTransport internal constructor(
     override val serverId: String,
     private val requestTimeoutMs: Long,
-    private val platform: BinderMcpPlatform,
+    private val platform: BinderMcpPlatform
 ) : McpTransport {
 
     constructor(
         context: Context,
         component: ComponentName,
-        requestTimeoutMs: Long = McpProtocol.DEFAULT_REQUEST_TIMEOUT_MS,
+        requestTimeoutMs: Long = McpProtocol.DEFAULT_REQUEST_TIMEOUT_MS
     ) : this(
         component.flattenToShortString(),
         requestTimeoutMs,
-        AndroidBinderMcpPlatform(context, component),
+        AndroidBinderMcpPlatform(context, component)
     )
 
     private val stateLock = Any()
@@ -283,7 +283,7 @@ internal interface BinderMcpPlatform {
 
 private class AndroidBinderMcpPlatform(
     private val context: Context,
-    private val component: ComponentName,
+    private val component: ComponentName
 ) : BinderMcpPlatform {
     override fun isTrustedServer(): Boolean = McpServerVerifier.isTrustedServer(context, component)
 

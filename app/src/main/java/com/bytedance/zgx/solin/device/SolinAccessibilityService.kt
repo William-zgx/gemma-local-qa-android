@@ -1898,8 +1898,7 @@ class SolinAccessibilityService : AccessibilityService() {
  * changes a fingerprint). Defends against reporting success for requested editable A and then typing into an
  * unrelated, previously focused editable B, while still accepting a newly opened field C.
  */
-internal fun <T : Any> isRecoveredEditableFocus(candidate: T, initiallyFocused: T?): Boolean =
-    initiallyFocused == null || candidate != initiallyFocused
+internal fun <T : Any> isRecoveredEditableFocus(candidate: T, initiallyFocused: T?): Boolean = initiallyFocused == null || candidate != initiallyFocused
 
 /**
  * Outer watchdog budget for a UI action whose model-requested inner timeout is [requestedTimeoutMillis].
