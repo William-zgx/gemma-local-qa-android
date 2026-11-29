@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
@@ -81,10 +80,10 @@ internal fun ChatAutoScrollEffect(
     // Expanding a strip below the list shrinks the viewport without changing the message or the
     // chrome count, so the actual viewport height is part of the pin key.
     val viewportHeight by remember(listState) {
-        derivedStateOf { chatViewportHeight(listState.layoutInfo) }
+        derivedStateOf { listState.layoutInfo.run { viewportEndOffset - viewportStartOffset } }
     }
     LaunchedEffect(lastMessageText, bottomChromeCount, viewportHeight) {
-        if (shouldRepinToBottom(messageCount, stickToBottom)) {
+        if (messageCount > 0 && stickToBottom) {
             programmaticScroll = true
             try {
                 listState.scrollToBottomOf(messageCount - 1, animate = false)
@@ -94,13 +93,6 @@ internal fun ChatAutoScrollEffect(
         }
     }
 }
-
-internal fun chatViewportHeight(layoutInfo: LazyListLayoutInfo): Int =
-    layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
-
-/** Re-pin only a user who is already at the bottom; a user who scrolled up stays put. */
-internal fun shouldRepinToBottom(messageCount: Int, stickToBottom: Boolean): Boolean =
-    messageCount > 0 && stickToBottom
 
 private suspend fun LazyListState.scrollToBottomOf(lastIndex: Int, animate: Boolean) {
     if (lastIndex < 0) return
