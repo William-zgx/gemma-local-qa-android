@@ -85,6 +85,7 @@ expect_failure \
     --report "$ARTIFACT_DIR/privacy-partial-jsonl.properties" \
     "$PARTIAL_JSONL_DIR"
 assert_report_contains "$ARTIFACT_DIR/privacy-partial-jsonl.properties" "status=failed"
+assert_report_contains "$ARTIFACT_DIR/privacy-partial-jsonl.properties" "reason=scan-input-malformed"
 
 UNDECODABLE_DIR="$TMP_DIR/privacy-undecodable"
 mkdir -p "$UNDECODABLE_DIR"
@@ -96,6 +97,31 @@ expect_failure \
     "$UNDECODABLE_DIR"
 assert_report_contains "$ARTIFACT_DIR/privacy-undecodable.properties" "status=failed"
 assert_report_contains "$ARTIFACT_DIR/privacy-undecodable.properties" "reason=scan-input-unreadable"
+
+DEEP_JSON_DIR="$TMP_DIR/privacy-deep-json"
+mkdir -p "$DEEP_JSON_DIR"
+python3 -I -c 'import sys; d = 100000; sys.stdout.write("[" * d + "]" * d + "\n")' > "$DEEP_JSON_DIR/deep.json"
+DEEP_JSON_REPORT="$ARTIFACT_DIR/privacy-deep-json.properties"
+printf 'status=passed\n' > "$DEEP_JSON_REPORT"
+expect_failure \
+  "privacy scan fails closed on deeply nested JSON and replaces a stale passed report" \
+  scripts/privacy_scan.sh --report "$DEEP_JSON_REPORT" "$DEEP_JSON_DIR"
+assert_report_contains "$DEEP_JSON_REPORT" "status=failed"
+assert_report_contains "$DEEP_JSON_REPORT" "reason=scan-input-malformed"
+
+LIST_TYPE_DIR="$TMP_DIR/privacy-list-type"
+mkdir -p "$LIST_TYPE_DIR"
+printf '{"type":["ModelRuntimeInvocationStarted"],"placement":"Local"}\n' > "$LIST_TYPE_DIR/list-type.json"
+LIST_TYPE_REPORT="$ARTIFACT_DIR/privacy-list-type.properties"
+printf 'status=stale-marker\n' > "$LIST_TYPE_REPORT"
+# A non-string type is not a trace type and must not crash the scanner; the report is always rewritten.
+expect_success \
+  "privacy scan tolerates a list-valued type field" \
+  scripts/privacy_scan.sh --report "$LIST_TYPE_REPORT" "$LIST_TYPE_DIR"
+assert_report_contains "$LIST_TYPE_REPORT" "status=passed"
+if grep -q 'stale-marker' "$LIST_TYPE_REPORT"; then
+  fail "privacy scan must rewrite the pre-seeded report for a list-valued type"
+fi
 
 # Deterministic read-error doubles (mode 000 is ineffective under root).
 PRIVACY_DOUBLE_DIR="$TMP_DIR/privacy-doubles"

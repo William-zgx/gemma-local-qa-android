@@ -141,6 +141,7 @@ for target in "${SCAN_TARGETS[@]}"; do
   done <<<"$grep_findings"
 done
 
+set +e
 python3 - "${SCAN_TARGETS[@]}" >> "$TMP_FINDINGS" <<'PY'
 import json
 import os
@@ -291,7 +292,7 @@ def scan_json_value(path, line_number, value):
             (
                 value.get(key)
                 for key in ("type", "stepType", "eventType")
-                if value.get(key) in trace_types
+                if isinstance(value.get(key), str) and value.get(key) in trace_types
             ),
             None,
         )
@@ -364,6 +365,11 @@ for raw_target in sys.argv[1:]:
         else:
             scan_json_file(path, text)
 PY
+py_status=$?
+set -e
+if [[ "$py_status" -ne 0 ]]; then
+  printf 'privacy-scan:0:scan-input-malformed\n' >> "$TMP_FINDINGS"
+fi
 
 FINDING_COUNT="$(grep -c . "$TMP_FINDINGS" || true)"
 if [[ "$FINDING_COUNT" -gt 0 ]]; then
