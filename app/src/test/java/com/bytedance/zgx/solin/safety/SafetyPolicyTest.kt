@@ -420,11 +420,19 @@ class SafetyPolicyTest {
 
     @Test
     fun maskSensitiveContentNestedHeadersCannotLeakBody() {
-        val text = "-----BEGIN RSA PRIVATE KEY-----\nAAASECRET\n-----BEGIN PRIVATE KEY-----\nBBBSECRET\n-----END PRIVATE KEY-----\n-----END RSA PRIVATE KEY-----"
+        val text = "-----BEGIN RSA PRIVATE KEY-----\nAAASECRET\n-----BEGIN PRIVATE KEY-----\nBBBSECRET\n-----END PRIVATE KEY-----\nTAILSECRET\n-----END RSA PRIVATE KEY-----"
         val result = policy.maskSensitiveContent(text)
-        assertFalse(result.didMask && result.maskedText.contains("SECRET"))
-        assertFalse(result.maskedText.contains("BBBSECRET"))
-        assertFalse(result.maskedText.contains("AAASECRET"))
+        assertFalse(result.didMask)
+        assertTrue(result.maskedCategories.isEmpty())
+        assertEquals(text, result.maskedText)
+    }
+
+    @Test
+    fun maskSensitiveContentStrayExtraFooterFailsClosed() {
+        val text = "-----BEGIN PRIVATE KEY-----\nONE\n-----END PRIVATE KEY-----\nTAILSECRET\n-----END PRIVATE KEY-----"
+        val result = policy.maskSensitiveContent(text)
+        assertFalse(result.didMask)
+        assertEquals(text, result.maskedText)
     }
 
     @Test

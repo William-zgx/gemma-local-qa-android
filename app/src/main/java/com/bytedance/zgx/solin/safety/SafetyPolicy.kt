@@ -226,7 +226,9 @@ class SafetyPolicy {
             out.append(text, cursor, header.range.first).append(PRIVATE_KEY_REDACTION)
             cursor = footer.range.last + 1
         }
+        // A footer left over (nested or stray END) means body text may remain: fail closed.
         return out.append(text, cursor, text.length).toString()
+            .takeUnless { privateKeyFooterPattern.containsMatchIn(it) }
     }
 
     fun evaluate(
