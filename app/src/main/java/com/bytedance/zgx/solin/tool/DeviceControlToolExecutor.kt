@@ -768,7 +768,7 @@ class DeviceControlToolExecutor(
         if (expectedPackage == null || !initial.needsExpectedForegroundArrivalRetry(expectedPackage)) {
             return initial
         }
-        val arrived = runBlocking {
+        val arrival = runBlocking {
             awaitExpectedPackageArrival(
                 expectedPackage = expectedPackage,
                 timeoutMillis = (requestedTimeoutMillis - (System.currentTimeMillis() - startedAt)).coerceAtLeast(0L),
@@ -782,9 +782,14 @@ class DeviceControlToolExecutor(
                 sleep = { millis -> delay(millis) }
             )
         }
-        if (!arrived) return initial
+        when (arrival) {
+            // Stale initial observations must not be published after the device locked or access was lost.
+            is ExpectedPackageArrival.Terminal -> return arrival.failure
+            ExpectedPackageArrival.NotArrived -> return initial
+            ExpectedPackageArrival.Arrived -> Unit
+        }
         val remaining = (requestedTimeoutMillis - (System.currentTimeMillis() - startedAt))
-            .coerceIn(POST_LAUNCH_SETTLE_MIN_WAIT_MILLIS, requestedTimeoutMillis)
+            .coerceIn(minOf(POST_LAUNCH_SETTLE_MIN_WAIT_MILLIS, requestedTimeoutMillis), requestedTimeoutMillis)
         return provider.waitForScreen(timeoutMillis = remaining)
     }
 
@@ -1361,6 +1366,14 @@ internal fun UiActionReadResult.needsExpectedForegroundArrivalRetry(expectedPack
     return beforePkg != expectedPackage && afterPkg != expectedPackage
 }
 
+internal sealed class ExpectedPackageArrival {
+    data object Arrived : ExpectedPackageArrival()
+    data object NotArrived : ExpectedPackageArrival()
+
+    /** Permission or lock loss: a fresh failure carrying no observation payload. */
+    data class Terminal(val failure: UiActionReadResult) : ExpectedPackageArrival()
+}
+
 internal suspend fun awaitExpectedPackageArrival(
     expectedPackage: String,
     timeoutMillis: Long,
@@ -1368,26 +1381,34 @@ internal suspend fun awaitExpectedPackageArrival(
     clock: () -> Long,
     sleep: suspend (Long) -> Unit,
     pollIntervalMillis: Long = UI_WAIT_CONDITION_POLL_INTERVAL_MILLIS
-): Boolean {
-    if (timeoutMillis <= 0L) return false
+): ExpectedPackageArrival {
+    if (timeoutMillis <= 0L) return ExpectedPackageArrival.NotArrived
     val start = clock()
     val maxRounds = (timeoutMillis / pollIntervalMillis).coerceAtLeast(1L) + 1L
     repeat(maxRounds.toInt()) {
         when (val read = observe()) {
             is ScreenStateReadResult.Available -> {
-                if (read.snapshot.packageName?.trim() == expectedPackage) return true
+                if (read.snapshot.packageName?.trim() == expectedPackage) return ExpectedPackageArrival.Arrived
             }
 
-            is ScreenStateReadResult.PermissionDenied -> return false
-            is ScreenStateReadResult.Failed -> {
-                if (read.failureKind == UiActionFailureKind.PermissionMissing) return false
+            is ScreenStateReadResult.PermissionDenied ->
+                return ExpectedPackageArrival.Terminal(UiActionReadResult.PermissionDenied(read.reason))
+
+            is ScreenStateReadResult.Failed -> when (read.failureKind) {
+                // SnapshotUnknown is the lock refusal kind (non-retryable: the user must unlock).
+                UiActionFailureKind.PermissionMissing, UiActionFailureKind.SnapshotUnknown ->
+                    return ExpectedPackageArrival.Terminal(
+                        UiActionReadResult.Failed(read.reason, retryable = false, failureKind = read.failureKind)
+                    )
+
+                else -> Unit
             }
         }
         val left = timeoutMillis - (clock() - start)
-        if (left <= 0L) return false
+        if (left <= 0L) return ExpectedPackageArrival.NotArrived
         sleep(minOf(left, pollIntervalMillis))
     }
-    return false
+    return ExpectedPackageArrival.NotArrived
 }
 
 private fun ScreenStateSnapshot.showsText(text: String): Boolean {

@@ -6,6 +6,8 @@ import com.bytedance.zgx.solin.device.ScreenNode
 import com.bytedance.zgx.solin.device.ScreenStateReadResult
 import com.bytedance.zgx.solin.device.ScreenStateSnapshot
 import com.bytedance.zgx.solin.device.UiActionExecutionResult
+import com.bytedance.zgx.solin.device.SnapshotRefRegistry
+import com.bytedance.zgx.solin.device.UiActionFailureKind
 import com.bytedance.zgx.solin.device.UiActionReadResult
 import com.bytedance.zgx.solin.device.UiActionStatus
 import com.bytedance.zgx.solin.device.UiScrollDirection
@@ -332,5 +334,114 @@ class UiWaitConditionTest {
         assertEquals(ToolStatus.Failed, result.status)
         assertEquals("app_not_foreground", result.data["failureKind"])
         assertEquals(0, observeCalls)
+    }
+
+    /** Initial wait settles on the old app; arrival polling then serves [observes] in order (last repeats). */
+    private class ArrivalProvider(
+        private val oldApp: ScreenStateSnapshot,
+        private val observes: List<ScreenStateReadResult>
+    ) : CurrentScreenControlProvider {
+        val waitTimeouts = mutableListOf<Long>()
+        private var observeIndex = 0
+
+        override fun observeCurrentScreen(maxTextChars: Int, maxNodes: Int): ScreenStateReadResult = observes[minOf(observeIndex++, observes.lastIndex)]
+        override fun waitForScreen(timeoutMillis: Long): UiActionReadResult {
+            waitTimeouts += timeoutMillis
+            // The first settle wait lands on the old app; later waits see whatever app the polling arrived in.
+            val shown = if (waitTimeouts.size == 1) oldApp else (observes.lastOrNull() as? ScreenStateReadResult.Available)?.snapshot ?: oldApp
+            return UiActionReadResult.Available(
+                UiActionExecutionResult(UiActionStatus.Succeeded, before = shown, after = shown, summary = "ok", retryable = false)
+            )
+        }
+        override fun tap(target: String, timeoutMillis: Long) = error("unused")
+        override fun typeText(text: String, target: String?, timeoutMillis: Long, allowClipboardPasteFallback: Boolean) = error("unused")
+        override fun submitSearch(timeoutMillis: Long) = error("unused")
+        override fun scroll(direction: UiScrollDirection, target: String?, timeoutMillis: Long) = error("unused")
+        override fun swipe(startXNorm: Int, startYNorm: Int, endXNorm: Int, endYNorm: Int, durationMillis: Long, timeoutMillis: Long) = error("unused")
+        override fun longPress(xNorm: Int, yNorm: Int, holdMillis: Long, timeoutMillis: Long) = error("unused")
+        override fun pressKey(key: UiSystemKey, timeoutMillis: Long) = error("unused")
+        override fun pressBack(timeoutMillis: Long) = error("unused")
+        override fun tapByNormalizedCoords(normalizedX: Int, normalizedY: Int, timeoutMillis: Long) = error("unused")
+    }
+
+    private fun runArrival(
+        observes: List<ScreenStateReadResult>,
+        timeout: String = "2000"
+    ): Triple<ToolResult, ArrivalProvider, ScreenStateSnapshot> {
+        val oldApp = snapshot("Previous App", packageName = "com.other.prev")
+        val provider = ArrivalProvider(oldApp, observes)
+        SnapshotRefRegistry.clear()
+        val result = DeviceControlToolExecutor(provider).execute(
+            waitRequest("expectedPackageName" to "com.taobao.taobao", "timeoutMillis" to timeout)
+        )
+        return Triple(result, provider, oldApp)
+    }
+
+    private fun assertFailedClosedWithoutObservation(result: ToolResult) {
+        assertEquals(ToolStatus.Failed, result.status)
+        val keys = result.data.keys
+        assertFalse(keys.toString(), keys.any { it.startsWith("before") || it.startsWith("after") })
+        assertFalse(result.data.toString(), result.data.values.any { it.contains("Previous App") })
+        assertNull(SnapshotRefRegistry.publishedSnapshot)
+    }
+
+    @Test
+    fun arrivalPollingSnapshotUnknownFailsClosedWithoutStaleObservation() {
+        val old = snapshot("Previous App", packageName = "com.other.prev")
+        val (result, provider, _) = runArrival(
+            listOf(
+                available(old),
+                ScreenStateReadResult.Failed("locked", UiActionFailureKind.SnapshotUnknown)
+            )
+        )
+        assertFailedClosedWithoutObservation(result)
+        assertEquals(1, provider.waitTimeouts.size)
+    }
+
+    @Test
+    fun arrivalPollingPermissionDeniedFailsClosedWithoutStaleObservation() {
+        val old = snapshot("Previous App", packageName = "com.other.prev")
+        val (result, _, _) = runArrival(listOf(available(old), ScreenStateReadResult.PermissionDenied("revoked")))
+        assertFailedClosedWithoutObservation(result)
+    }
+
+    @Test
+    fun arrivalPollingPermissionMissingFailsClosedWithoutStaleObservation() {
+        val old = snapshot("Previous App", packageName = "com.other.prev")
+        val (result, _, _) = runArrival(
+            listOf(available(old), ScreenStateReadResult.Failed("gone", UiActionFailureKind.PermissionMissing))
+        )
+        assertFailedClosedWithoutObservation(result)
+    }
+
+    @Test
+    fun arrivalPollingOrdinaryTimeoutKeepsInitialResult() {
+        val old = snapshot("Previous App", packageName = "com.other.prev")
+        val (result, provider, _) = runArrival(listOf(available(old)), timeout = "600")
+        assertEquals(1, provider.waitTimeouts.size)
+        assertTrue(result.data["afterObservationId"].orEmpty().isNotEmpty())
+        assertEquals(old.id, SnapshotRefRegistry.publishedSnapshot?.id)
+    }
+
+    @Test
+    fun arrivalPollingTransientFailureKeepsPolling() {
+        val old = snapshot("Previous App", packageName = "com.other.prev")
+        val target = snapshot("淘宝", packageName = "com.taobao.taobao")
+        val (result, provider, _) = runArrival(
+            listOf(ScreenStateReadResult.Failed("busy", UiActionFailureKind.Timeout), available(old), available(target))
+        )
+        assertEquals(ToolStatus.Succeeded, result.status)
+        assertEquals(2, provider.waitTimeouts.size)
+    }
+
+    @Test
+    fun immediateArrivalWithShortBudgetBoundsTheSecondWait() {
+        val target = snapshot("淘宝", packageName = "com.taobao.taobao")
+        for (budget in listOf(100L, 499L)) {
+            val (result, provider, _) = runArrival(listOf(available(target)), timeout = budget.toString())
+            assertEquals(ToolStatus.Succeeded, result.status)
+            assertEquals(2, provider.waitTimeouts.size)
+            assertTrue(provider.waitTimeouts[1] in 1L..budget)
+        }
     }
 }
