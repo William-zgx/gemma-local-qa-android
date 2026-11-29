@@ -1606,6 +1606,14 @@ Boundaries:
   before a later retry installs another. `ModelRepositoryFacade.importModel` is a second bounded
   slice with cancellable staging and a non-cancellable final move/registration commit. Remaining
   migration is tracked in `docs/plans/data-layer-suspend-migration.md`.
+- `SolinApplication.clearContainersForInstrumentation()` is the container/UI-runtime
+  quiescence barrier: initialization and ready-container work is cancelled, ViewModel
+  roots plus container/runtime/termination jobs are awaited under one bounded deadline,
+  and Room closes only after all succeed. `SolinViewModel` production termination uses
+  the container scope instead of a detached production scope. Failed closes are retained
+  for retry and never escape as uncaught stale-constructor failures. Room stays open on
+  timeout/failure; independent receivers/workers, shadow executors and raw migration
+  fixtures remain outside this container-scoped guarantee.
 
 Current status:
 

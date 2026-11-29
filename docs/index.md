@@ -36,7 +36,8 @@ The [mutation-isolation and model-import batch](validation_report.md#2026-11-22-
 passed 3125 JVM tests locally and hosted run #197, with a real 12/0 campaign after fixing cross-file contamination.
 The [post-pull safety and evidence review](validation_report.md#2026-11-29--post-pull-safety-and-evidence-review)
 passed 3164 JVM tests locally after one isolated intermittent failure was reproduced as passing on
-both focused and full reruns; hosted evidence and the separate Room quiescence review remain pending.
+both focused and full reruns. The Room quiescence barrier now passes 3177 JVM tests locally;
+hosted evidence for both batches and physical-device acceptance remain separate pending work.
 The arm64 API-matrix runner and physical-device acceptance remain separate pending resources.
 
 Keep **implementation**, **validation**, and **release approval** distinct.

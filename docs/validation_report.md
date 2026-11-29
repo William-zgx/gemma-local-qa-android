@@ -18233,3 +18233,17 @@ git diff --check
   提前记为通过。隐私 notice candidate SHA 为
   `b194e5a73784c407b95f2bad9845820c192d3371642c4e5a5c79db03fbffe6aa`，审批校验无 SHA
   mismatch，release/security/legal 均保持 pending。未创建 Release、tag 或公告。
+- Room quiescence `0f160271` + `fa92f9b9` + `55f99d17`，格式 `05f3cf18`：
+  instrumentation reset 串行取消并等待 container init、ViewModel roots、container/runtime 和
+  termination，再关闭 Room；retiring holders 在超时/失败后保留供重试，初始化在恢复前拒绝。
+  closeAll 执行全部关闭步骤，stale constructor 失败不逃逸且可重试。生产 close/public API
+  不变，架构水位未提高。旧 cancel-only 行为下 8 个新 fixture RED；最终 12 个
+  ContainerQuiescenceTest、runtime/model/architecture、完整 SolinViewModelTest 与 androidTest
+  编译通过。真实 ViewModel termination-scope、stale/ready close failure、timeout/retry 均有覆盖。
+  最终 integrated 全量 **3177 tests / 0 failures / 0 errors / 15 skipped**，Spotless/privacy 通过。
+  这是 container/UI-runtime 保证，不覆盖独立 receivers/workers、shadow executor、raw migration
+  fixtures 或 Room cancellable one-shot SELECT 的进程级所有情况；设备结果仍 pending。
+- 已推送的前一批 `231d4695` hosted run
+  [#46286437304](https://github.com/William-zgx/solin-android/actions/runs/46286437304)
+  emulator 在 instrumentation 前 `adb: device offline`，没有执行测试或产品断言；不得写为
+  产品回归。Room 合入后的新 hosted run 才是下一次有效验收。
