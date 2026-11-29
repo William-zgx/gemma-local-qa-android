@@ -124,6 +124,31 @@ class ScrollGestureFallbackTest {
     }
 
     @Test
+    fun nullPathDiagnosticsContainFixedNumericGeometryFields() {
+        assertEquals(
+            "screenWidthPx=1080,screenHeightPx=2400,containerLeftPx=11,containerTopPx=22," +
+                "containerRightPx=333,containerBottomPx=444",
+            scrollFallbackGeometryDiagnostics(
+                screenWidthPx = 1080,
+                screenHeightPx = 2400,
+                containerBounds = ScreenBounds(11, 22, 333, 444),
+            ),
+        )
+    }
+
+    @Test
+    fun nullPathDiagnosticsUseFixedMarkerForUnknownContainer() {
+        assertEquals(
+            "screenWidthPx=0,screenHeightPx=-1,container=null",
+            scrollFallbackGeometryDiagnostics(
+                screenWidthPx = 0,
+                screenHeightPx = -1,
+                containerBounds = null,
+            ),
+        )
+    }
+
+    @Test
     fun degenerateContainerFallsBackToTheSafeArea() {
         val fromEmpty = scrollFallbackSwipePath(UiScrollDirection.Down, ScreenBounds(10, 10, 10, 10), width, height)
 

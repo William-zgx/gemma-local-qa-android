@@ -8,6 +8,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bytedance.zgx.solin.debug.DeviceControlEvalActivity
 import com.bytedance.zgx.solin.device.ScreenStateReadResult
+import com.bytedance.zgx.solin.device.ScreenStateSnapshot
 import com.bytedance.zgx.solin.device.SolinAccessibilityService
 import com.bytedance.zgx.solin.device.UiActionFailureKind
 import com.bytedance.zgx.solin.device.UiActionReadResult
@@ -215,7 +216,32 @@ class SolinAccessibilityServiceDeviceControlTest {
             ).requireAvailable()
             var foundScrollTarget = latestScroll.result.after?.textSummary.orEmpty()
                 .contains("Scroll target item 35")
-            repeat(11) {
+            val scrollAttemptHistory = ArrayDeque<String>(12)
+            fun scrollableBoundsDiagnostic(snapshot: ScreenStateSnapshot?): String =
+                snapshot?.nodes.orEmpty()
+                    .filter { node -> node.scrollable }
+                    .joinToString(separator = ";", prefix = "[", postfix = "]") { node ->
+                        node.bounds?.let { bounds ->
+                            "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}"
+                        } ?: "null"
+                    }
+
+            fun recordScrollAttempt(attemptIndex: Int) {
+                val result = latestScroll.result
+                if (scrollAttemptHistory.size == 12) {
+                    scrollAttemptHistory.removeFirst()
+                }
+                scrollAttemptHistory.addLast(
+                    "attempt=$attemptIndex,status=${result.status},targetFound=$foundScrollTarget," +
+                        "beforeWidthPx=${result.before?.widthPx},beforeHeightPx=${result.before?.heightPx}," +
+                        "afterWidthPx=${result.after?.widthPx},afterHeightPx=${result.after?.heightPx}," +
+                        "beforeScrollableBounds=${scrollableBoundsDiagnostic(result.before)}," +
+                        "afterScrollableBounds=${scrollableBoundsDiagnostic(result.after)}"
+                )
+            }
+
+            recordScrollAttempt(attemptIndex = 0)
+            repeat(11) { repeatIndex ->
                 if (foundScrollTarget) return@repeat
                 latestScroll = SolinAccessibilityService.performScroll(
                     direction = UiScrollDirection.Down,
@@ -224,10 +250,19 @@ class SolinAccessibilityServiceDeviceControlTest {
                 ).requireAvailable()
                 foundScrollTarget = latestScroll.result.after?.textSummary.orEmpty()
                     .contains("Scroll target item 35")
+                recordScrollAttempt(attemptIndex = repeatIndex + 1)
             }
-            assertEquals(latestScroll.result.summary, UiActionStatus.Succeeded, latestScroll.result.status)
+            val scrollFailureDiagnostics = scrollAttemptHistory.joinToString(
+                separator = "\n",
+                prefix = "\nscrollAttemptHistory:\n",
+            )
+            assertEquals(
+                latestScroll.result.summary + scrollFailureDiagnostics,
+                UiActionStatus.Succeeded,
+                latestScroll.result.status
+            )
             assertTrue(
-                latestScroll.result.after?.textSummary.orEmpty(),
+                latestScroll.result.after?.textSummary.orEmpty() + scrollFailureDiagnostics,
                 latestScroll.result.after?.textSummary.orEmpty().contains("Scroll target item 35")
             )
 

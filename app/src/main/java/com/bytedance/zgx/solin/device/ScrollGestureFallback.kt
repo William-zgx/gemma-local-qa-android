@@ -38,6 +38,33 @@ internal const val MIN_SCROLL_FALLBACK_DISTANCE_PX = 64
 internal const val SCROLL_FALLBACK_SWIPE_DURATION_MILLIS = 350L
 
 /**
+ * Fixed-format numeric geometry for diagnosing a null [scrollFallbackSwipePath] result.
+ * Deliberately excludes node IDs, text, package names, and all other screen content.
+ */
+internal fun scrollFallbackGeometryDiagnostics(
+    screenWidthPx: Int,
+    screenHeightPx: Int,
+    containerBounds: ScreenBounds?,
+): String = buildString {
+    append("screenWidthPx=")
+    append(screenWidthPx)
+    append(",screenHeightPx=")
+    append(screenHeightPx)
+    if (containerBounds == null) {
+        append(",container=null")
+    } else {
+        append(",containerLeftPx=")
+        append(containerBounds.left)
+        append(",containerTopPx=")
+        append(containerBounds.top)
+        append(",containerRightPx=")
+        append(containerBounds.right)
+        append(",containerBottomPx=")
+        append(containerBounds.bottom)
+    }
+}
+
+/**
  * The swipe that scrolls [direction] inside [containerBounds], clipped to the system-gesture-safe area of
  * a [screenWidthPx] x [screenHeightPx] screen.
  *

@@ -698,7 +698,12 @@ class SolinAccessibilityService : AccessibilityService() {
             screenWidthPx = screenWidth,
             screenHeightPx = screenHeight
         ) ?: return UiPrimitiveResult.failed(
-            reason = "$actionUnavailableReason，滚动容器过小，无法安全执行滑动回退",
+            reason = "$actionUnavailableReason，滚动容器过小，无法安全执行滑动回退；" +
+                scrollFallbackGeometryDiagnostics(
+                    screenWidthPx = screenWidth,
+                    screenHeightPx = screenHeight,
+                    containerBounds = containerBounds,
+                ),
             failureKind = UiActionFailureKind.NodeNotFound
         )
         throwIfInterrupted()
