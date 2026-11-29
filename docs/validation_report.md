@@ -18265,5 +18265,5 @@ git diff --check
   ArrayDeque 改为 mutableList，删除不可达淘汰分支；格式化冲突按同一语义解决，Spotless 通过。
   helper RED 为编译缺引用，
   GREEN 为 13 项 ScrollGestureFallbackTest 与 androidTest 编译通过。最终完整 **3199 tests /
-  0 failures / 0 errors / 15 skipped**，Spotless/privacy 通过。Kimi 初审 ACCEPT；Opus 因 429
-  暂待配额窗口，未推送。该改动仅用于区分不安全几何、stale bounds 与错误屏幕指标，不代表修复。
+  0 failures / 0 errors / 15 skipped**，Spotless/privacy 通过。Kimi 初审 ACCEPT；Opus 在配额恢复后
+  对最终 diff **ACCEPT**，随后推送。该改动仅用于区分不安全几何、stale bounds 与错误屏幕指标，不代表修复。
