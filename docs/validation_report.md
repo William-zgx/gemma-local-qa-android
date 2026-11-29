@@ -18259,3 +18259,9 @@ git diff --check
   `accessibilityServiceRunsPrimitiveObserveTapTypeScrollWaitBackAndFailureRecoveryOnDevice`
   失败于“滚动容器过小，无法安全执行滑动回退”。这是单独待查的滚动/测试几何问题，不能据此
   宣称 Room 已修复，也不能把失败归因于尚未合入的 UI viewport 修改。P2 新 hosted run 待记录。
+- 滚动数值诊断 `745a5cef` + `bcda699e`：null-path refusal 追加固定格式的
+  screen/container 数值或 null marker；设备测试保留最多 12 次尝试的 index/status/target-found/
+  尺寸/scrollable bounds，不包含 textSummary，原循环与断言不变。helper RED 为编译缺引用，
+  GREEN 为 13 项 ScrollGestureFallbackTest 与 androidTest 编译通过。最终完整 **3199 tests /
+  0 failures / 0 errors / 15 skipped**，Spotless/privacy 通过。Kimi 初审 ACCEPT；Opus 因 429
+  暂待配额窗口，未推送。该改动仅用于区分不安全几何、stale bounds 与错误屏幕指标，不代表修复。
