@@ -54,6 +54,7 @@ import com.bytedance.zgx.solin.ui.components.remoteSendDisclosureDisplayRows
 import com.bytedance.zgx.solin.ui.components.runTimelineItemDisplayText
 import com.bytedance.zgx.solin.ui.components.runTimelineStepVisuals
 import com.bytedance.zgx.solin.ui.components.selectableInferencePreferences
+import com.bytedance.zgx.solin.ui.components.shouldRepinToBottom
 import com.bytedance.zgx.solin.ui.components.trustDeletionBoundaryText
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -1089,5 +1090,26 @@ class SolinScreenDisplayTest {
             "speed=7.3 tok/s",
             "reason=GPU 初始化失败"
         )
+    }
+
+    @Test
+    fun chatPinnedScrollRerunsOnViewportChangeWithoutYankingScrolledUpUser() {
+        // No JVM Compose harness exists, so assert the pin contract on source and pure helpers.
+        val source = listOf(
+            File("src/main/java/com/bytedance/zgx/solin/ui/components/ChatMessageChrome.kt"),
+            File("app/src/main/java/com/bytedance/zgx/solin/ui/components/ChatMessageChrome.kt")
+        ).first { it.isFile }.readText()
+        assertContainsAll(
+            source,
+            "chatViewportHeight(listState.layoutInfo)",
+            "LaunchedEffect(lastMessageText, bottomChromeCount, viewportHeight)",
+            "shouldRepinToBottom(messageCount, stickToBottom)"
+        )
+        val effect = source.substringAfter("LaunchedEffect(lastMessageText")
+            .substringBefore("private suspend fun")
+        assertFalse(effect.contains("canScrollForward"))
+        assertTrue(shouldRepinToBottom(3, true))
+        assertFalse(shouldRepinToBottom(3, false))
+        assertFalse(shouldRepinToBottom(0, true))
     }
 }
