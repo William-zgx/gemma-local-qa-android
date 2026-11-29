@@ -69,7 +69,7 @@ class EncryptedDatabaseMigrationDeviceTest {
             assertTrue(plaintextDatabase.enableWriteAheadLogging())
             seedVersion3Database(plaintextDatabase)
             plaintextDatabase.execSQL(
-                "INSERT INTO chat_messages VALUES ('session-1', 1, 'Assistant', 'wal canary', NULL, NULL)",
+                "INSERT INTO chat_messages VALUES ('session-1', 1, 'Assistant', 'wal canary', NULL, NULL)"
             )
             val walFile = File("${databaseFile.absolutePath}-wal")
             assertTrue(walFile.length() > 0L)
@@ -291,7 +291,7 @@ class EncryptedDatabaseMigrationDeviceTest {
                 `updatedAtMillis` INTEGER NOT NULL,
                 PRIMARY KEY(`id`)
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.execSQL(
             """
@@ -304,7 +304,7 @@ class EncryptedDatabaseMigrationDeviceTest {
                 `tokensPerSecond` REAL,
                 PRIMARY KEY(`sessionId`, `position`)
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.execSQL(
             """
@@ -319,7 +319,7 @@ class EncryptedDatabaseMigrationDeviceTest {
                 `verificationStatus` TEXT NOT NULL,
                 PRIMARY KEY(`id`)
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.execSQL(
             """
@@ -330,7 +330,7 @@ class EncryptedDatabaseMigrationDeviceTest {
                 `updatedAtMillis` INTEGER NOT NULL,
                 PRIMARY KEY(`id`)
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.execSQL(
             """
@@ -348,7 +348,7 @@ class EncryptedDatabaseMigrationDeviceTest {
                 `createdAtMillis` INTEGER NOT NULL,
                 PRIMARY KEY(`id`)
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.execSQL(
             """
@@ -363,40 +363,40 @@ class EncryptedDatabaseMigrationDeviceTest {
                 `updatedAtMillis` INTEGER NOT NULL,
                 PRIMARY KEY(`id`)
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
     }
 
     private fun seedVersion3Database(database: SQLiteDatabase) {
         database.execSQL(
-            "INSERT INTO chat_sessions VALUES ('session-1', 'Private title', 1, 2)",
+            "INSERT INTO chat_sessions VALUES ('session-1', 'Private title', 1, 2)"
         )
         database.execSQL(
-            "INSERT INTO chat_messages VALUES ('session-1', 0, 'User', 'migration canary', NULL, NULL)",
+            "INSERT INTO chat_messages VALUES ('session-1', 0, 'User', 'migration canary', NULL, NULL)"
         )
         database.execSQL(
             """
             INSERT INTO installed_models VALUES (
                 'model-1', 'Model', 'installed-model-path', 4, NULL, NULL, NULL, 'Verified'
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.execSQL(
-            "INSERT INTO download_records VALUES ('pending', 99, '{\"url\":\"private\"}', 3)",
+            "INSERT INTO download_records VALUES ('pending', 99, '{\"url\":\"private\"}', 3)"
         )
         database.execSQL(
             """
             INSERT INTO tool_audit_events VALUES (
                 'audit-1', NULL, NULL, 'tool', NULL, 'Succeeded', NULL, NULL, '', 'audit summary', 4
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.execSQL(
             """
             INSERT INTO scheduled_tasks VALUES (
                 'task-1', 'Reminder', 'scheduled task', 'body', 5, 'Pending', 6, 7
             )
-            """.trimIndent(),
+            """.trimIndent()
         )
         database.version = 3
     }
@@ -417,27 +417,21 @@ class EncryptedDatabaseMigrationDeviceTest {
         File("${file.absolutePath}-journal").delete()
     }
 
-    private fun migrationStateFile(): File =
-        context.noBackupFilesDir.resolve("solin-crypto/database-migration.v1")
+    private fun migrationStateFile(): File = context.noBackupFilesDir.resolve("solin-crypto/database-migration.v1")
 
-    private fun migrationStateBackupFile(): File =
-        File("${migrationStateFile().absolutePath}.bak")
+    private fun migrationStateBackupFile(): File = File("${migrationStateFile().absolutePath}.bak")
 
-    private fun keysetFile(): File =
-        context.noBackupFilesDir.resolve("solin-crypto/database-keyset.v1")
+    private fun keysetFile(): File = context.noBackupFilesDir.resolve("solin-crypto/database-keyset.v1")
 
-    private fun keysetBackupFile(): File =
-        File("${keysetFile().absolutePath}.bak")
+    private fun keysetBackupFile(): File = File("${keysetFile().absolutePath}.bak")
 
-    private fun keysetNewFile(): File =
-        File("${keysetFile().absolutePath}.new")
+    private fun keysetNewFile(): File = File("${keysetFile().absolutePath}.new")
 
-    private fun readHeader(file: File): ByteArray =
-        file.inputStream().use { input ->
-            ByteArray(SQLITE_HEADER.size).also { header ->
-                assertEquals(SQLITE_HEADER.size, input.read(header))
-            }
+    private fun readHeader(file: File): ByteArray = file.inputStream().use { input ->
+        ByteArray(SQLITE_HEADER.size).also { header ->
+            assertEquals(SQLITE_HEADER.size, input.read(header))
         }
+    }
 
     private companion object {
         val SQLITE_HEADER = "SQLite format 3\u0000".toByteArray()

@@ -85,11 +85,9 @@ class AgentLoopRuntimeTest {
                 release.await() // blocking subscriber ignores cancellation
             }
 
-            override fun <E : SolinEvent> subscribe(type: kotlin.reflect.KClass<E>) =
-                kotlinx.coroutines.flow.emptyFlow<E>()
+            override fun <E : SolinEvent> subscribe(type: kotlin.reflect.KClass<E>) = kotlinx.coroutines.flow.emptyFlow<E>()
 
-            override fun <E : SolinEvent> recent(type: kotlin.reflect.KClass<out E>, limit: Int) =
-                emptyList<E>()
+            override fun <E : SolinEvent> recent(type: kotlin.reflect.KClass<out E>, limit: Int) = emptyList<E>()
         }
         val store = com.bytedance.zgx.solin.plan.SessionPlanStore()
         val runtime = AgentLoopRuntime(

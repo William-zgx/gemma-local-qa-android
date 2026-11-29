@@ -49,13 +49,13 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.yield
 import org.junit.After
-import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -99,7 +99,7 @@ class ContainerQuiescenceTest {
 
     private fun newSlots(
         timeoutMillis: Long = 10_000L,
-        create: (Boolean) -> Fake,
+        create: (Boolean) -> Fake
     ) = ContainerSlots<Fake, Any>(
         scope = scope,
         create = create,
@@ -116,7 +116,7 @@ class ContainerQuiescenceTest {
         loading = Loading,
         ready = { it },
         failed = { it },
-        resetTimeoutMillis = timeoutMillis,
+        resetTimeoutMillis = timeoutMillis
     )
 
     private fun resetAsync(slots: ContainerSlots<*, *>): Future<*> = pool.submit { slots.reset() }
@@ -247,7 +247,7 @@ class ContainerQuiescenceTest {
             closeDatabase = { roomCloses.incrementAndGet() },
             loading = Loading,
             ready = { it },
-            failed = { it },
+            failed = { it }
         )
         slots.state(false)
         waitUntil { slots.readyContainer(false) != null }
@@ -395,9 +395,15 @@ class ContainerQuiescenceTest {
         val ran = mutableListOf<String>()
         try {
             closeAll(
-                { ran += "a"; throw IllegalStateException("first") },
+                {
+                    ran += "a"
+                    throw IllegalStateException("first")
+                },
                 { ran += "b" },
-                { ran += "c"; throw IllegalArgumentException("second") }
+                {
+                    ran += "c"
+                    throw IllegalArgumentException("second")
+                }
             )
             fail("expected failure")
         } catch (e: IllegalStateException) {

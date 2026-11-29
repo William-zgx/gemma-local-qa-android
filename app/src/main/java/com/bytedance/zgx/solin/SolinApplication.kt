@@ -24,7 +24,7 @@ class SolinApplication : Application() {
         create = { skipLocalModelRuntime ->
             SolinAppContainer(
                 context = this,
-                skipLocalModelRuntime = skipLocalModelRuntime,
+                skipLocalModelRuntime = skipLocalModelRuntime
             )
         },
         close = SolinAppContainer::close,
@@ -32,15 +32,14 @@ class SolinApplication : Application() {
         closeDatabase = SolinDatabase::closeForInstrumentation,
         loading = SolinAppContainerInitialization.Loading,
         ready = SolinAppContainerInitialization::Ready,
-        failed = SolinAppContainerInitialization::Failed,
+        failed = SolinAppContainerInitialization::Failed
     )
 
     fun appContainerState(
-        skipLocalModelRuntime: Boolean,
+        skipLocalModelRuntime: Boolean
     ): StateFlow<SolinAppContainerInitialization> = slots.state(skipLocalModelRuntime)
 
-    fun readyAppContainer(skipLocalModelRuntime: Boolean): SolinAppContainer? =
-        slots.readyContainer(skipLocalModelRuntime)
+    fun readyAppContainer(skipLocalModelRuntime: Boolean): SolinAppContainer? = slots.readyContainer(skipLocalModelRuntime)
 
     /**
      * Instrumentation reset for the container/UI-runtime scope: every container is closed and
@@ -72,7 +71,7 @@ internal class ContainerSlots<C : Any, S : Any>(
     private val loading: S,
     private val ready: (C) -> S,
     private val failed: (Throwable) -> S,
-    private val resetTimeoutMillis: Long = RESET_TIMEOUT_MILLIS,
+    private val resetTimeoutMillis: Long = RESET_TIMEOUT_MILLIS
 ) {
     private class Slot<C : Any, S : Any>(initial: S) {
         val state = MutableStateFlow(initial)
@@ -165,7 +164,7 @@ internal class ContainerSlots<C : Any, S : Any>(
                         "(initializing=${batch.count { it.job?.isCompleted == false }}, " +
                         "containers=${synchronized(lock) { batch.count { it.container != null } }}); " +
                         "database left open, retry reset",
-                    closeFailure ?: timeout,
+                    closeFailure ?: timeout
                 )
             }
             closeFailure?.let { throw it }
@@ -202,10 +201,10 @@ sealed interface SolinAppContainerInitialization {
     data object Loading : SolinAppContainerInitialization
 
     data class Ready(
-        val container: SolinAppContainer,
+        val container: SolinAppContainer
     ) : SolinAppContainerInitialization
 
     data class Failed(
-        val cause: Throwable,
+        val cause: Throwable
     ) : SolinAppContainerInitialization
 }
