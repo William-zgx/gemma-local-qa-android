@@ -172,6 +172,22 @@ class SolinAccessibilityServiceDeviceControlTest {
             assertTrue(initial.nodes.any { node -> node.clickable })
             assertTrue(initial.nodes.any { node -> node.editable })
             assertTrue(initial.nodes.any { node -> node.scrollable })
+            // Numeric fixture precondition (no text logged): the scroll target must keep enough span
+            // inside the service's safe area (top 12%, bottom 85%) for a stroke of at least 64px
+            // travel (half of the clipped span), so a layout regression fails here, not as a refusal.
+            val displayHeightPx = initial.heightPx ?: error("Initial snapshot has no display height")
+            val scrollBounds = initial.nodes.first { node ->
+                node.scrollable && node.contentDescription.contains("EvalScrollContainer")
+            }.bounds ?: error("Scroll target has no bounds")
+            val safeTopPx = displayHeightPx * 12 / 100
+            val safeBottomPx = displayHeightPx * 85 / 100
+            val clippedSpanPx = minOf(scrollBounds.bottom, safeBottomPx) - maxOf(scrollBounds.top, safeTopPx)
+            assertTrue(
+                "Scroll target safe span too small: heightPx=$displayHeightPx,top=${scrollBounds.top}," +
+                    "bottom=${scrollBounds.bottom},safeTop=$safeTopPx,safeBottom=$safeBottomPx," +
+                    "clippedSpanPx=$clippedSpanPx",
+                clippedSpanPx >= MIN_SCROLL_SAFE_SPAN_PX
+            )
 
             val tapTargetNode = initial.nodes.first { node ->
                 node.text.contains("Eval Tap Target") || node.contentDescription.contains("EvalTapTarget")
@@ -380,5 +396,6 @@ class SolinAccessibilityServiceDeviceControlTest {
     private companion object {
         const val ARG_RUN_PERMISSION_MISSING_DEVICE_TEST = "runPermissionMissingDeviceTest"
         const val SETTINGS_NULL_VALUE = "null"
+        const val MIN_SCROLL_SAFE_SPAN_PX = 160
     }
 }

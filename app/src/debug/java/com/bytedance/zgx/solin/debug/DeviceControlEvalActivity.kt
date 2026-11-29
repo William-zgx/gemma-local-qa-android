@@ -26,18 +26,21 @@ class DeviceControlEvalActivity : Activity() {
 
         statusView = TextView(this).apply {
             text = "Eval status idle"
-            textSize = 18f
+            textSize = 14f
+            layoutParams = compactParams(STATUS_HEIGHT_PX)
             contentDescription = "Eval status"
         }
         searchResultView = TextView(this).apply {
             text = "Eval search result idle"
-            textSize = 18f
+            textSize = 12f
+            maxLines = 2
+            layoutParams = compactParams(RESULT_HEIGHT_PX)
             contentDescription = "Eval search result"
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 48, 32, 32)
+            setPadding(32, 8, 32, 8)
             contentDescription = "Device control eval root"
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -48,7 +51,8 @@ class DeviceControlEvalActivity : Activity() {
         root.addView(
             TextView(this).apply {
                 text = "Solin Device Control Eval - ${profile.title}"
-                textSize = 22f
+                textSize = 16f
+                layoutParams = compactParams(TITLE_HEIGHT_PX)
             }
         )
         root.addView(statusView)
@@ -56,6 +60,7 @@ class DeviceControlEvalActivity : Activity() {
             Button(this).apply {
                 text = "Eval Tap Target"
                 contentDescription = "EvalTapTarget"
+                compactButton()
                 setOnClickListener { statusView.text = "Tap success" }
             }
         )
@@ -64,11 +69,9 @@ class DeviceControlEvalActivity : Activity() {
                 hint = "Eval input field"
                 contentDescription = "EvalInputField"
                 minLines = 2
+                textSize = 14f
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
+                layoutParams = compactParams(MULTILINE_INPUT_HEIGHT_PX)
             }
         )
         searchInput = EditText(this).apply {
@@ -77,6 +80,7 @@ class DeviceControlEvalActivity : Activity() {
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
+            textSize = 14f
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                     submitEvalSearch()
@@ -85,16 +89,14 @@ class DeviceControlEvalActivity : Activity() {
                     false
                 }
             }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            layoutParams = compactParams(SEARCH_INPUT_HEIGHT_PX)
         }
         root.addView(searchInput)
         root.addView(
             Button(this).apply {
                 text = profile.submitText
                 contentDescription = profile.submitDescription
+                compactButton()
                 setOnClickListener { submitEvalSearch() }
             }
         )
@@ -104,6 +106,7 @@ class DeviceControlEvalActivity : Activity() {
                 text = "筛选"
                 contentDescription = "筛选 FilterEntry"
                 isEnabled = profile.supportsFilter
+                compactButton()
                 setOnClickListener { statusView.text = "Filter applied" }
             }
         )
@@ -111,6 +114,7 @@ class DeviceControlEvalActivity : Activity() {
             Button(this).apply {
                 text = "Open Eval Panel"
                 contentDescription = "OpenEvalPanel"
+                compactButton()
                 setOnClickListener { showEvalPanel() }
             }
         )
@@ -130,11 +134,27 @@ class DeviceControlEvalActivity : Activity() {
         searchResultView.text = profile.resultText(query)
     }
 
+    // Keep the fixture compact: the scroll container sits last, so all controls above it use fixed
+    // small heights (raw px like the rest of this fixture) to leave it a safe on-screen span on a
+    // small display. Text stays full in the accessibility node; only the drawn area is bounded.
+    private fun compactParams(heightPx: Int) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        heightPx
+    )
+
+    private fun Button.compactButton() {
+        minHeight = 0
+        minimumHeight = 0
+        textSize = 14f
+        setPadding(0, 0, 0, 0)
+        layoutParams = compactParams(BUTTON_HEIGHT_PX)
+    }
+
     private fun evalScrollContainer(): ScrollView = ScrollView(this).apply {
         contentDescription = "EvalScrollContainer"
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            360
+            SCROLL_CONTAINER_HEIGHT_PX
         )
         addView(
             LinearLayout(context).apply {
@@ -257,5 +277,12 @@ class DeviceControlEvalActivity : Activity() {
 
     private companion object {
         const val EXTRA_PROFILE = "profile"
+        const val TITLE_HEIGHT_PX = 24
+        const val STATUS_HEIGHT_PX = 24
+        const val BUTTON_HEIGHT_PX = 36
+        const val MULTILINE_INPUT_HEIGHT_PX = 56
+        const val SEARCH_INPUT_HEIGHT_PX = 40
+        const val RESULT_HEIGHT_PX = 32
+        const val SCROLL_CONTAINER_HEIGHT_PX = 200
     }
 }
