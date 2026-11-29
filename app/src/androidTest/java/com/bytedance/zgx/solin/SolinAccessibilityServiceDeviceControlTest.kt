@@ -399,5 +399,6 @@ class SolinAccessibilityServiceDeviceControlTest {
 
     private companion object {
         const val ARG_RUN_PERMISSION_MISSING_DEVICE_TEST = "runPermissionMissingDeviceTest"
-        const val SETTINGS_NULL_VALUE = "null"    }
+        const val SETTINGS_NULL_VALUE = "null"
+    }
 }
