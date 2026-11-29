@@ -2,7 +2,6 @@ package com.bytedance.zgx.solin
 
 import android.app.Application
 import com.bytedance.zgx.solin.data.SolinDatabase
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +33,6 @@ class SolinApplication : Application() {
         loading = SolinAppContainerInitialization.Loading,
         ready = SolinAppContainerInitialization::Ready,
         failed = SolinAppContainerInitialization::Failed,
-        containerOf = { (it as? SolinAppContainerInitialization.Ready)?.container },
     )
 
     fun appContainerState(
@@ -45,9 +43,14 @@ class SolinApplication : Application() {
         slots.readyContainer(skipLocalModelRuntime)
 
     /**
-     * Single Room-close gate for instrumentation: every container is closed and quiescent
-     * (initialization joined, ViewModel roots and agent runtime exited) before [SolinDatabase] is
-     * closed. Throws on timeout without closing Room; see [ContainerSlots.reset].
+     * Instrumentation reset for the container/UI-runtime scope: every container is closed and
+     * quiescent (initialization joined, ViewModel roots, container scope and agent runtime exited)
+     * before [SolinDatabase] is closed. Throws on timeout or close failure without closing Room;
+     * see [ContainerSlots.reset].
+     *
+     * Not claimed here: migration fixtures that open their own raw databases, Room's cancellable
+     * one-shot SELECTs, and independent background executors such as the process-wide shadow
+     * executor of `DecisionModelPlacementPolicy`.
      */
     internal fun clearContainersForInstrumentation() = slots.reset()
 }
@@ -69,25 +72,25 @@ internal class ContainerSlots<C : Any, S : Any>(
     private val loading: S,
     private val ready: (C) -> S,
     private val failed: (Throwable) -> S,
-    private val containerOf: (S) -> C?,
     private val resetTimeoutMillis: Long = RESET_TIMEOUT_MILLIS,
 ) {
-    private class Slot<S : Any>(initial: S) {
+    private class Slot<C : Any, S : Any>(initial: S) {
         val state = MutableStateFlow(initial)
         var job: Job? = null
+        var container: C? = null
         var closeIssued = false
     }
 
     private val lock = Any()
     private val resetLock = Any()
-    private val active = mutableMapOf<Boolean, Slot<S>>()
-    private val retirees = mutableListOf<Slot<S>>()
+    private val active = mutableMapOf<Boolean, Slot<C, S>>()
+    private val retirees = mutableListOf<Slot<C, S>>()
     private var resetting = false
 
     fun state(skipLocalModelRuntime: Boolean): StateFlow<S> = synchronized(lock) {
         val slot = active[skipLocalModelRuntime]
             ?: if (resetting || retirees.isNotEmpty()) {
-                Slot(failed(IllegalStateException(REJECTED_MESSAGE)))
+                Slot<C, S>(failed(IllegalStateException(REJECTED_MESSAGE)))
             } else {
                 start(skipLocalModelRuntime)
             }
@@ -95,11 +98,11 @@ internal class ContainerSlots<C : Any, S : Any>(
     }
 
     fun readyContainer(skipLocalModelRuntime: Boolean): C? = synchronized(lock) {
-        active[skipLocalModelRuntime]?.state?.value?.let(containerOf)
+        active[skipLocalModelRuntime]?.container
     }
 
-    private fun start(skip: Boolean): Slot<S> {
-        val slot = Slot(loading)
+    private fun start(skip: Boolean): Slot<C, S> {
+        val slot = Slot<C, S>(loading)
         active[skip] = slot
         slot.job = scope.launch {
             val result = runCatching { create(skip) }
@@ -107,6 +110,7 @@ internal class ContainerSlots<C : Any, S : Any>(
                 if (active[skip] !== slot) {
                     result.getOrNull()
                 } else {
+                    slot.container = result.getOrNull()
                     slot.state.value = result.fold(onSuccess = ready, onFailure = failed)
                     null
                 }
@@ -115,8 +119,11 @@ internal class ContainerSlots<C : Any, S : Any>(
             // drains it itself even though the reset already cancelled this job.
             if (stale != null) {
                 withContext(NonCancellable) {
-                    close(stale)
-                    awaitClosed(stale)
+                    try {
+                        close(stale)
+                    } finally {
+                        awaitClosed(stale)
+                    }
                 }
             }
         }
@@ -132,32 +139,26 @@ internal class ContainerSlots<C : Any, S : Any>(
         }
         try {
             batch.forEach { it.job?.cancel() }
-            val containers = batch.mapNotNull { slot ->
-                containerOf(slot.state.value)?.let { container -> slot to container }
-            }
+            val containers = batch.mapNotNull { slot -> slot.container?.let { slot to it } }
+            // Every container gets its close attempt before anything is awaited; a failed close is
+            // retried by the next reset and rethrown only after the wait, so waits still run.
+            var closeFailure: Throwable? = null
             containers.forEach { (slot, container) ->
                 if (!slot.closeIssued) {
-                    slot.closeIssued = true
-                    close(container)
+                    try {
+                        close(container)
+                        slot.closeIssued = true
+                    } catch (t: Throwable) {
+                        closeFailure?.addSuppressed(t) ?: run { closeFailure = t }
+                    }
                 }
             }
-            val unfinished = AtomicInteger(batch.size + containers.size)
             try {
                 runBlocking {
                     withTimeout(resetTimeoutMillis) {
                         coroutineScope {
-                            batch.forEach { slot ->
-                                launch {
-                                    slot.job?.join()
-                                    unfinished.decrementAndGet()
-                                }
-                            }
-                            containers.forEach { (_, container) ->
-                                launch {
-                                    awaitClosed(container)
-                                    unfinished.decrementAndGet()
-                                }
-                            }
+                            batch.forEach { slot -> launch { slot.job?.join() } }
+                            containers.forEach { (_, container) -> launch { awaitClosed(container) } }
                         }
                     }
                 }
@@ -165,10 +166,11 @@ internal class ContainerSlots<C : Any, S : Any>(
                 throw IllegalStateException(
                     "Container quiescence timed out after ${resetTimeoutMillis}ms " +
                         "(initializing=${batch.count { it.job?.isCompleted == false }}, " +
-                        "unfinishedWaits=${unfinished.get()}); database left open, retry reset",
-                    timeout,
+                        "readyContainers=${containers.size}); database left open, retry reset",
+                    closeFailure ?: timeout,
                 )
             }
+            closeFailure?.let { throw it }
             closeDatabase()
             synchronized(lock) { retirees.clear() }
         } finally {

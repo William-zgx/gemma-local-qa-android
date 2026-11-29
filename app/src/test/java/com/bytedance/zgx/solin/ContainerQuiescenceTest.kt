@@ -1,5 +1,30 @@
 package com.bytedance.zgx.solin
 
+import com.bytedance.zgx.solin.audit.RemoteSendAuditLog
+import com.bytedance.zgx.solin.audit.RemoteSendAuditSink
+import com.bytedance.zgx.solin.audit.ToolAuditLog
+import com.bytedance.zgx.solin.background.BackgroundTaskScheduler
+import com.bytedance.zgx.solin.background.PeriodicCheckPolicySummary
+import com.bytedance.zgx.solin.data.BundledModelInstaller
+import com.bytedance.zgx.solin.data.FirstRunSetupStore
+import com.bytedance.zgx.solin.data.GenerationParametersStore
+import com.bytedance.zgx.solin.data.HuggingFaceAuthStore
+import com.bytedance.zgx.solin.data.ModelRepositoryFacade
+import com.bytedance.zgx.solin.data.ModelSelectionState
+import com.bytedance.zgx.solin.data.RemoteModelStore
+import com.bytedance.zgx.solin.data.RemoteSendPendingStore
+import com.bytedance.zgx.solin.data.SessionStore
+import com.bytedance.zgx.solin.download.ModelDownloadClient
+import com.bytedance.zgx.solin.memory.MemoryRepository
+import com.bytedance.zgx.solin.orchestration.AssistantRouter
+import com.bytedance.zgx.solin.presentation.ChatPlacementRuntime
+import com.bytedance.zgx.solin.resource.StableResourceBand
+import com.bytedance.zgx.solin.resource.StableResourceState
+import com.bytedance.zgx.solin.resource.ThermalPressure
+import com.bytedance.zgx.solin.runtime.DisabledLiteRtRuntime
+import com.bytedance.zgx.solin.runtime.RemoteChatRuntime
+import com.bytedance.zgx.solin.tool.ToolExecutor
+import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -12,13 +37,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.yield
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,8 +70,16 @@ class ContainerQuiescenceTest {
     private val events = CopyOnWriteArrayList<String>()
     private val roomCloses = AtomicInteger()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Before
+    fun installMain() {
+        Dispatchers.setMain(dispatcher) // viewModelScope runs on Main.immediate
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     @After
     fun tearDown() {
+        Dispatchers.resetMain()
         releases.forEach { runCatching(it) }
         scope.coroutineContext[Job]?.cancel()
         pool.shutdownNow()
@@ -49,6 +88,7 @@ class ContainerQuiescenceTest {
     private class Fake {
         val awaitGate = CompletableDeferred<Unit>()
         val closeCalls = AtomicInteger()
+        var onClose: (Fake) -> Unit = {}
     }
 
     private object Loading
@@ -66,6 +106,7 @@ class ContainerQuiescenceTest {
         close = {
             it.closeCalls.incrementAndGet()
             events += "close"
+            it.onClose(it)
         },
         awaitClosed = { it.awaitGate.await() },
         closeDatabase = {
@@ -75,7 +116,6 @@ class ContainerQuiescenceTest {
         loading = Loading,
         ready = { it },
         failed = { it },
-        containerOf = { it as? Fake },
         resetTimeoutMillis = timeoutMillis,
     )
 
@@ -185,7 +225,7 @@ class ContainerQuiescenceTest {
     @Test
     fun blockedDaoInViewModelRootKeepsRoomOpenAndSuppressesContinuation() {
         val containerJob = SupervisorJob()
-        val registry = ViewModelRootRegistry(containerJob)
+        val registry = ViewModelRootRegistry()
         val daoEntered = latch()
         val daoRelease = latch()
         val continued = AtomicBoolean(false)
@@ -208,7 +248,6 @@ class ContainerQuiescenceTest {
             loading = Loading,
             ready = { it },
             failed = { it },
-            containerOf = { it as? ViewModelRootRegistry },
         )
         slots.state(false)
         waitUntil { slots.readyContainer(false) != null }
@@ -228,7 +267,7 @@ class ContainerQuiescenceTest {
     fun containerScopeTerminationIsJoinedAndPostCloseTerminationNeverEntersRoom() {
         val containerJob = SupervisorJob()
         val terminationScope = CoroutineScope(dispatcher + containerJob)
-        val registry = ViewModelRootRegistry(containerJob)
+        val registry = ViewModelRootRegistry()
         val roomEntered = latch()
         val roomRelease = latch()
         val roomEntries = AtomicInteger()
@@ -239,8 +278,15 @@ class ContainerQuiescenceTest {
         }
         assertTrue(roomEntered.await(5, TimeUnit.SECONDS))
 
+        // Same order as SolinAppContainer.close()/awaitClosed(): roots, then container job.
         registry.close()
-        val waiter = pool.submit { runBlocking { registry.awaitClosed() } }
+        containerJob.cancel()
+        val waiter = pool.submit {
+            runBlocking {
+                registry.awaitClosed()
+                containerJob.join()
+            }
+        }
         assertStillRunning(waiter)
 
         terminationScope.launch { roomEntries.incrementAndGet() } // onCleared after container close
@@ -252,7 +298,7 @@ class ContainerQuiescenceTest {
     @Test
     fun factoryHoldsLockAgainstCloseSoViewModelIsTrackedThenCancelled() {
         val containerJob = SupervisorJob()
-        val registry = ViewModelRootRegistry(containerJob)
+        val registry = ViewModelRootRegistry()
         val factoryEntered = latch()
         val factoryRelease = latch()
         val root = Job()
@@ -285,7 +331,7 @@ class ContainerQuiescenceTest {
     @Test
     fun factoryCloseRaceNeverLeavesAnUntrackedActiveViewModel() {
         repeat(200) {
-            val registry = ViewModelRootRegistry(SupervisorJob())
+            val registry = ViewModelRootRegistry()
             val start = CountDownLatch(1)
             val root = Job()
             val creation = pool.submit<Boolean> {
@@ -311,6 +357,178 @@ class ContainerQuiescenceTest {
                 assertTrue("rejected factory never published its root", root.isActive)
                 root.cancel()
             }
+        }
+    }
+
+    @Test
+    fun closeFailureStillRunsLaterStepsAndRetryClosesRoomOnce() {
+        val fake = gate(Fake())
+        // Models SolinAppContainer.close(): the first step throws, the runtime step must still run.
+        fake.onClose = { f ->
+            val attempt = f.closeCalls.get()
+            closeAll(
+                { if (attempt == 1) throw IllegalStateException("close boom") },
+                { f.awaitGate.complete(Unit) }
+            )
+        }
+        val slots = newSlots { fake }
+        slots.state(false)
+        waitUntil { slots.readyContainer(false) != null }
+
+        try {
+            resetAsync(slots).get(5, TimeUnit.SECONDS)
+            fail("close failure must propagate")
+        } catch (e: ExecutionException) {
+            assertEquals("close boom", e.cause?.message)
+        }
+        assertEquals("room stays open after a failed close", 0, roomCloses.get())
+        assertTrue("later close steps ran despite the failure", fake.awaitGate.isCompleted)
+        assertTrue(slots.state(false).value is IllegalStateException)
+
+        resetAsync(slots).get(5, TimeUnit.SECONDS)
+        assertEquals("failed close is retried", 2, fake.closeCalls.get())
+        assertEquals(1, roomCloses.get())
+    }
+
+    @Test
+    fun closeAllRunsEveryStepAndRethrowsFirstFailureWithRestSuppressed() {
+        val ran = mutableListOf<String>()
+        try {
+            closeAll(
+                { ran += "a"; throw IllegalStateException("first") },
+                { ran += "b" },
+                { ran += "c"; throw IllegalArgumentException("second") }
+            )
+            fail("expected failure")
+        } catch (e: IllegalStateException) {
+            assertEquals("first", e.message)
+            assertEquals("second", e.suppressed.single().message)
+        }
+        assertEquals(listOf("a", "b", "c"), ran)
+        closeAll({ ran += "d" }) // idempotent no-failure path
+    }
+
+    @Test
+    fun viewModelOnClearedLaunchesTerminationIntoInjectedScopeOnlyOnce() {
+        val entered = latch()
+        val release = latch()
+        val terminated = CopyOnWriteArrayList<String>()
+        val router = stub<AssistantRouter> { method, args ->
+            if (method.name == "terminateRun") {
+                terminated += args!![0] as String
+                entered.countDown()
+                release.await()
+            }
+            null
+        }
+        val terminationJob = SupervisorJob()
+        val viewModel = newViewModel(router, CoroutineScope(terminationJob + dispatcher))
+        setActiveRun(viewModel, "run-clear")
+
+        invokeOnCleared(viewModel)
+        invokeOnCleared(viewModel)
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertEquals(
+            "termination must be a child of the injected scope",
+            1,
+            terminationJob.children.count()
+        )
+        release.countDown()
+        runBlocking { terminationJob.children.toList().joinAll() }
+        assertEquals(listOf("run-clear"), terminated.toList())
+
+        val cancelledScope = CoroutineScope(SupervisorJob().also { it.cancel() } + dispatcher)
+        val late = newViewModel(router, cancelledScope)
+        setActiveRun(late, "run-late")
+        invokeOnCleared(late)
+        Thread.sleep(100)
+        assertEquals("post-cancel termination must not enter the runtime", listOf("run-clear"), terminated.toList())
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private inline fun <reified T : Any> stub(
+        crossinline handler: (java.lang.reflect.Method, Array<out Any?>?) -> Any?
+    ): T = Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, args ->
+        handler(method, args) ?: defaultValue(method.returnType)
+    } as T
+
+    /** Best-effort non-null default so Kotlin parameter checks in ViewModel init pass. */
+    private fun defaultValue(type: Class<*>): Any? = when {
+        type == java.lang.Boolean.TYPE -> false
+        type == java.lang.Integer.TYPE -> 0
+        type == java.lang.Long.TYPE -> 0L
+        type == java.lang.Float.TYPE -> 0f
+        type == java.lang.Double.TYPE -> 0.0
+        type == String::class.java -> ""
+        type == List::class.java || type == Collection::class.java -> emptyList<Any>()
+        type == Set::class.java -> emptySet<Any>()
+        type == Map::class.java -> emptyMap<Any, Any>()
+        type.isEnum -> type.enumConstants.first()
+        type == kotlinx.coroutines.flow.StateFlow::class.java -> kotlinx.coroutines.flow.MutableStateFlow<Any?>(null)
+        type == kotlinx.coroutines.flow.Flow::class.java -> kotlinx.coroutines.flow.emptyFlow<Any>()
+        type.isInterface || java.lang.reflect.Modifier.isAbstract(type.modifiers) -> null
+        else -> runCatching { type.getDeclaredConstructor().newInstance() }.getOrNull()
+    }
+
+    private fun newViewModel(router: AssistantRouter, terminationScope: CoroutineScope) = SolinViewModel(
+        modelRepository = stub<ModelRepositoryFacade> { method, _ ->
+            if (method.name == "currentState") {
+                ModelSelectionState(DEFAULT_CHAT_MODEL_ID, null, null, emptyList())
+            } else {
+                null
+            }
+        },
+        sessionRepository = stub<SessionStore> { _, _ -> null },
+        generationParametersRepository = stub<GenerationParametersStore> { _, _ -> null },
+        remoteModelRepository = stub<RemoteModelStore> { _, _ -> null },
+        huggingFaceAuthStore = stub<HuggingFaceAuthStore> { _, _ -> null },
+        firstRunSetupRepository = stub<FirstRunSetupStore> { _, _ -> null },
+        downloadService = stub<ModelDownloadClient> { _, _ -> null },
+        runtime = DisabledLiteRtRuntime,
+        remoteRuntime = stub<RemoteChatRuntime> { _, _ -> null },
+        memoryRepository = MemoryRepository(),
+        longTermMemoryControls = MemoryRepository(),
+        backgroundTaskScheduler = stub<BackgroundTaskScheduler> { method, _ ->
+            if (method.name == "periodicCheckPolicy") PeriodicCheckPolicySummary.disabled() else null
+        },
+        toolAuditLog = stub<ToolAuditLog> { _, _ -> null },
+        actionExecutor = stub<ToolExecutor> { _, _ -> null },
+        assistantOrchestrator = router,
+        isArm64DeviceProvider = { true },
+        ioDispatcher = dispatcher,
+        chatPlacementRuntime = stub<ChatPlacementRuntime> { _, _ -> null },
+        stableResourceStateProvider = {
+            StableResourceState(
+                band = StableResourceBand.Normal,
+                stableLowMemory = false,
+                latestLowMemory = false,
+                localHardBlocked = false,
+                thermalPressure = ThermalPressure.Normal
+            )
+        },
+        bootCountProvider = { 1L },
+        elapsedRealtimeMillis = { 10L },
+        remoteSendAuditSink = stub<RemoteSendAuditSink> { _, _ -> null },
+        remoteSendAuditLog = stub<RemoteSendAuditLog> { _, _ -> null },
+        remoteSendPendingStore = stub<RemoteSendPendingStore> { _, _ -> null },
+        bundledModelInstaller = stub<BundledModelInstaller> { _, _ -> null },
+        terminationScope = terminationScope
+    )
+
+    private fun setActiveRun(viewModel: SolinViewModel, runId: String) {
+        val controller = SolinViewModel::class.java.getDeclaredField("chatController").apply {
+            isAccessible = true
+        }.get(viewModel)
+        controller.javaClass.getDeclaredField("activeGenerationRunId").apply {
+            isAccessible = true
+            set(controller, runId)
+        }
+    }
+
+    private fun invokeOnCleared(viewModel: SolinViewModel) {
+        SolinViewModel::class.java.getDeclaredMethod("onCleared").apply {
+            isAccessible = true
+            invoke(viewModel)
         }
     }
 }

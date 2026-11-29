@@ -236,7 +236,7 @@ class SolinAppContainer(
     private val toolProgressPublisher: ToolProgressPublisher
     private val containerJob = SupervisorJob()
     private val containerScope = CoroutineScope(Dispatchers.Default + containerJob)
-    private val viewModelRoots = ViewModelRootRegistry(containerJob)
+    private val viewModelRoots = ViewModelRootRegistry()
 
     init {
         com.bytedance.zgx.solin.device.background.BackgroundPhoneSession.initialize(appContext)
@@ -542,19 +542,35 @@ class SolinAppContainer(
 
     private fun currentBootCount(): Long = Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1).toLong()
 
-    fun close() {
-        viewModelRoots.close()
-        remoteRuntime.stop()
-        localRuntime.close()
-        assistantOrchestrator.close()
-        observationActionPlanningRuntime.close()
-    }
+    /** Idempotent; every step runs even if an earlier one throws, then the first failure is rethrown. */
+    fun close() = closeAll(
+        viewModelRoots::close,
+        { containerJob.cancel() },
+        remoteRuntime::stop,
+        localRuntime::close,
+        assistantOrchestrator::close,
+        observationActionPlanningRuntime::close
+    )
 
     /** Suspends until everything [close] cancelled has actually exited. Call after [close]. */
     internal suspend fun awaitClosed() {
         viewModelRoots.awaitClosed()
+        containerJob.join()
         assistantOrchestrator.awaitClosed()
     }
+}
+
+/** Runs every [steps] entry even when earlier ones throw; rethrows the first failure with the rest suppressed. */
+internal fun closeAll(vararg steps: () -> Unit) {
+    var first: Throwable? = null
+    steps.forEach { step ->
+        try {
+            step()
+        } catch (t: Throwable) {
+            first?.addSuppressed(t) ?: run { first = t }
+        }
+    }
+    first?.let { throw it }
 }
 
 /**
@@ -563,7 +579,7 @@ class SolinAppContainer(
  * Room when the database is closed). Creation and close share one lock, so a ViewModel is either
  * registered before close snapshots the roots or rejected; there is no untracked active ViewModel.
  */
-internal class ViewModelRootRegistry(private val containerJob: Job) {
+internal class ViewModelRootRegistry {
     private val lock = Any()
     private val roots = mutableListOf<Job>()
     private var closed = false
@@ -583,7 +599,6 @@ internal class ViewModelRootRegistry(private val containerJob: Job) {
             roots.toList()
         }
         snapshot.forEach { it.cancel() }
-        containerJob.cancel()
     }
 
     suspend fun awaitClosed() {
@@ -592,6 +607,5 @@ internal class ViewModelRootRegistry(private val containerJob: Job) {
             roots.toList()
         }
         snapshot.joinAll()
-        containerJob.join()
     }
 }
