@@ -18247,3 +18247,15 @@ git diff --check
   [#46286437304](https://github.com/William-zgx/solin-android/actions/runs/46286437304)
   emulator 在 instrumentation 前 `adb: device offline`，没有执行测试或产品断言；不得写为
   产品回归。Room 合入后的新 hosted run 才是下一次有效验收。
+- 输入焦点 `81b0d184` + `2a794c8a`：排除初始 B 的节点身份，接受 A 自身或新页面 C；
+  OCR/非搜索恢复共用同一排除，未改 targetless policy。MCP `270a1eaf` + `208ea605`：
+  immutable per-attempt connection/endpoint，退休回调/reply 不再复活，失败 bind 也会 retire；
+  14 项 focused tests。UI `6ee38b30` + `2f433767`：以真实 viewportHeight 重触发 pinned
+  滚动，用户上滑不被拽回；无 JVM Compose 布局证据，设备展开/上滑/键盘场景仍 pending。
+  三组 Opus ACCEPT / simplify CLEAN。格式 `be122a87` 后最终完整 **3197 tests /
+  0 failures / 0 errors / 15 skipped**，Spotless/privacy 通过。
+- Room hosted [#46287655024](https://github.com/William-zgx/solin-android/actions/runs/46287655024)
+  （`a2f39b9b`）：Verify **success**；emulator 不再发生 Room pool-closed 崩溃，104 项中仅
+  `accessibilityServiceRunsPrimitiveObserveTapTypeScrollWaitBackAndFailureRecoveryOnDevice`
+  失败于“滚动容器过小，无法安全执行滑动回退”。这是单独待查的滚动/测试几何问题，不能据此
+  宣称 Room 已修复，也不能把失败归因于尚未合入的 UI viewport 修改。P2 新 hosted run 待记录。
