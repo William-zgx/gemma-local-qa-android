@@ -18203,3 +18203,33 @@ git diff --check
   脚本汇总 **104 discovered / 91 executed / 13 skipped / 0 failed**。mutation 隔离修复与
   模型导入 suspend 切片均取得 hosted 证据；物理响应性、真实 ContentResolver 取消延迟、
   arm64 matrix 和 release/physical 审批仍不因此转为通过。
+
+## 2026-11-29 — Post-pull safety and evidence review
+
+- 最新 main 拉取至 `474da34c` 后，四路审查产生 13 份报告，经修正后的反驳+独立确认归并为
+  11 个缺陷（4 P1 / 7 P2）。Accessibility `$` 引号候选随后由 AOSP
+  `UiAutomationConnection → Runtime.exec(command)` 证伪，修复 `ee21ec42` 未合入；不得把
+  exec-style 参数传递误写成 `/bin/sh`。`device offline` 与 Room crash 分开记录。
+- 私钥 mask-and-send `f17fab7c` + `e5273def` + `7e634c39`：完整 BEGIN/body/END 块脱敏，
+  未终止/超窗/嵌套或多余 footer 残留均禁止 masked send；raw-send 用户选择不变。生产仅改
+  `SafetyPolicy`。首轮 RED 6/31，focused GREEN 后 Opus ACCEPT；清理无消费者 DTO 字段与
+  per-header 16KiB 复制，补顺序/history 回归；最终残留 footer 回归 32 safety + 5 dispatch tests
+  通过，Opus ACCEPT、简化 CLEAN。
+- `ui_wait` `7605c8bb` + `96111f72`：arrival 与 condition 两条路径在 PermissionDenied、
+  PermissionMissing、SnapshotUnknown 后返回新鲜非重试失败，不带旧 before/after 观察、不发布
+  SnapshotRefRegistry；普通 timeout/transient 保持。100/499ms 到达不再触发非法 coerceIn。
+  首轮 RED 22/4、GREEN 22/22；condition follow-up 因新 stop 类型取得 compile RED，GREEN 通过。
+  共享 Failed 序列化未添加 extraData。Opus 对两条路径均 ACCEPT，简化无阻断。
+- 脚本 `8e10757e` + `f183da52` + `18bd8fa7`：whole JSON document 优先，JSONL 要求每个
+  非空行均可解析；grep/Python 读取失败与 scanner 异常均写 failed report，覆盖旧 status=passed。
+  中断 instrumentation 不再把 discovered-skipped 当作 executed，crash fixture 为 44 而非 95；
+  awk 不再使用数组 length。Opus ACCEPT、简化 CLEAN。聚焦 00/70/90 harness 通过，完整
+  `test_validation_scripts.sh` 未记为通过（本机 JDK/zip/fixture 沙箱限制）。
+- 格式单独提交 `9c10761f`。最终 `:app:testDebugUnitTest spotlessCheck --rerun-tasks`
+  **SUCCESS**：3164 tests / 0 failures / 0 errors / 15 skipped；privacy scan 通过。
+  一次全量运行中 `remoteRevisionChangeAfterAutoValidationSerializesAndRevokesAuto` 曾失败，
+  但该测试隔离执行与完整重跑均通过；本批未修改其生产逻辑，记录为间歇性风险而非已修复。
+- Room quiescence 仍是独立后续批次；hosted CI、arm64 matrix 和物理验收不因上述本地结果
+  提前记为通过。隐私 notice candidate SHA 为
+  `b194e5a73784c407b95f2bad9845820c192d3371642c4e5a5c79db03fbffe6aa`，审批校验无 SHA
+  mismatch，release/security/legal 均保持 pending。未创建 Release、tag 或公告。

@@ -34,6 +34,9 @@ passed 3092 JVM tests locally and hosted run #193. The subsequent
 passed 3112 JVM tests locally and hosted run #195; physical lock-screen, microphone and OEM limits remain explicit.
 The [mutation-isolation and model-import batch](validation_report.md#2026-11-22--egress-mutation-isolation-and-suspend-model-import)
 passed 3125 JVM tests locally and hosted run #197, with a real 12/0 campaign after fixing cross-file contamination.
+The [post-pull safety and evidence review](validation_report.md#2026-11-29--post-pull-safety-and-evidence-review)
+passed 3164 JVM tests locally after one isolated intermittent failure was reproduced as passing on
+both focused and full reruns; hosted evidence and the separate Room quiescence review remain pending.
 The arm64 API-matrix runner and physical-device acceptance remain separate pending resources.
 
 Keep **implementation**, **validation**, and **release approval** distinct.

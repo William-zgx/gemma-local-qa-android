@@ -235,6 +235,9 @@ Current status:
   `EveryMessage`, `OncePerSession`, or `OnlyWhenSensitive`. Suspected
   sensitive content is always forced through confirmation with mask-and-send,
   send-anyway, and cancel choices; image sends always require confirmation.
+  Private-key masking consumes complete bounded BEGIN/body/END blocks. Any
+  unterminated, oversized or nested/stray-footer residue disables masked sending
+  instead of treating a header-only match as proof that the body is safe.
 - Pending remote sends fail closed after restart; they are not replayed without
   a fresh user action.
 - `RunPlacementBinding` also binds execution to the current boot generation. When the platform

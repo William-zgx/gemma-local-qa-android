@@ -123,7 +123,11 @@ setting is off by default, and clearing the key turns it off.
 
 Remote send reminders are policy-controlled for ordinary text. User-provided
 images and suspected sensitive content are stricter: they require per-send
-confirmation before they can leave the phone. Image bytes are attached as
+confirmation before they can leave the phone. When masked sending is offered,
+supported private-key content is redacted as complete BEGIN/body/END blocks. If
+any detected private-key block is malformed, nested with leftover footer text,
+or exceeds the bounded redaction window, masked sending is unavailable; sending
+the original text remains a separate explicit user choice. Image bytes are attached as
 OpenAI-compatible `image_url` content parts only when image input is enabled,
 the selected remote profile declares vision support, the endpoint/model
 supports that message shape, and the user confirms the send. If the endpoint
