@@ -2385,7 +2385,9 @@ class SolinViewModelTest {
         viewModel.confirmRemoteSendWithMasking()
         advanceUntilIdle()
 
-        val sent = remoteRuntime.calls.single().prompt
+        val call = remoteRuntime.calls.single()
+        val sent = call.prompt
+        assertFalse(call.history.any { it.text.contains("MIIEBODYSECRET123") })
         assertFalse(sent.contains("MIIEBODYSECRET123"))
         assertFalse(sent.contains("END RSA PRIVATE KEY"))
         assertFalse(sent.contains("alice@example.com"))

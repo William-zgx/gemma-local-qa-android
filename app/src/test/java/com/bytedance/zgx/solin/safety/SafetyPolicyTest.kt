@@ -367,7 +367,6 @@ class SafetyPolicyTest {
         val result = policy.maskSensitiveContent(text)
 
         assertTrue(SafetyCategory.PrivateKey in result.maskedCategories)
-        assertFalse(result.unredactablePrivateKey)
         assertFalse(result.maskedText.contains("BODYSECRET"))
         assertFalse(result.maskedText.contains("line2SECRET"))
         assertFalse(result.maskedText.contains("-----END"))
@@ -381,14 +380,14 @@ class SafetyPolicyTest {
         val block = "-----BEGIN PRIVATE KEY-----\nSECRETBODY\n-----END PRIVATE KEY-----"
         val result = policy.maskSensitiveContent("$block and $block")
         assertFalse(result.maskedText.contains("SECRETBODY"))
-        assertFalse(result.unredactablePrivateKey)
     }
 
     @Test
     fun maskSensitiveContentUnterminatedPrivateKeyIsUnredactableEvenWithOtherMasks() {
-        val result = policy.maskSensitiveContent("-----BEGIN PRIVATE KEY-----\nMIIEBODYSECRET\nmail alice@example.com")
+        val text = "-----BEGIN PRIVATE KEY-----\nMIIEBODYSECRET\nmail alice@example.com"
+        val result = policy.maskSensitiveContent(text)
 
-        assertTrue(result.unredactablePrivateKey)
+        assertEquals(text, result.maskedText)
         assertFalse(result.didMask)
         assertTrue(result.maskedCategories.isEmpty())
     }
@@ -396,9 +395,36 @@ class SafetyPolicyTest {
     @Test
     fun maskSensitiveContentOversizedPrivateKeyBlockIsUnredactable() {
         val body = "A".repeat(100_000)
-        val result = policy.maskSensitiveContent("-----BEGIN PRIVATE KEY-----\n$body\n-----END PRIVATE KEY-----")
-        assertTrue(result.unredactablePrivateKey)
+        val text = "-----BEGIN PRIVATE KEY-----\n$body\n-----END PRIVATE KEY-----"
+        val result = policy.maskSensitiveContent(text)
+        assertEquals(text, result.maskedText)
         assertFalse(result.didMask)
+    }
+
+    @Test
+    fun maskSensitiveContentValidBlockFollowedByUnterminatedHeaderFailsClosed() {
+        val text = "-----BEGIN PRIVATE KEY-----\nONE\n-----END PRIVATE KEY-----\n-----BEGIN PRIVATE KEY-----\nTWOSECRET"
+        val result = policy.maskSensitiveContent(text)
+        assertFalse(result.didMask)
+        assertEquals(text, result.maskedText)
+    }
+
+    @Test
+    fun maskSensitiveContentUnterminatedHeaderBeforeValidBlockLeavesNoKeyBody() {
+        val text = "-----BEGIN PRIVATE KEY-----\nFIRSTSECRET\n-----BEGIN PRIVATE KEY-----\nTWOSECRET\n-----END PRIVATE KEY-----"
+        val result = policy.maskSensitiveContent(text)
+        assertFalse(result.maskedText.contains("FIRSTSECRET"))
+        assertFalse(result.maskedText.contains("TWOSECRET"))
+        assertFalse(result.maskedText.contains("-----BEGIN"))
+    }
+
+    @Test
+    fun maskSensitiveContentNestedHeadersCannotLeakBody() {
+        val text = "-----BEGIN RSA PRIVATE KEY-----\nAAASECRET\n-----BEGIN PRIVATE KEY-----\nBBBSECRET\n-----END PRIVATE KEY-----\n-----END RSA PRIVATE KEY-----"
+        val result = policy.maskSensitiveContent(text)
+        assertFalse(result.didMask && result.maskedText.contains("SECRET"))
+        assertFalse(result.maskedText.contains("BBBSECRET"))
+        assertFalse(result.maskedText.contains("AAASECRET"))
     }
 
     @Test
