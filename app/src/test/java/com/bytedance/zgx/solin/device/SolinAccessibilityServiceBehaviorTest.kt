@@ -279,4 +279,28 @@ class SolinAccessibilityServiceBehaviorTest {
             searchBranch.contains("findFocusedEditableForTyping()")
         )
     }
+
+    /**
+     * Two-editable regression: search editable A was requested but stays unfocused while unrelated editable B
+     * holds focus. Node trees need a device, so this pins the source: the tap success check may only trust the
+     * requested node's own refreshed focus, never any focused editable in the active window (which would report
+     * success and let a later targetless ui_type_text type into B).
+     */
+    @Test
+    fun searchInputFocusSuccessRequiresRequestedNodeNotAnyFocusedEditable() {
+        val source = listOf(
+            java.io.File("src/main/java/com/bytedance/zgx/solin/device/SolinAccessibilityService.kt"),
+            java.io.File("app/src/main/java/com/bytedance/zgx/solin/device/SolinAccessibilityService.kt")
+        ).first { it.isFile }.readText()
+
+        val tapBranch = source
+            .substringAfter("UiTargetResolver.kindForTarget(target) == UiTargetKind.SearchEntry")
+            .substringBefore("val match = root.findTargetCandidate(target, snapshot = published)")
+        assertTrue(tapBranch.contains("已聚焦搜索输入框"))
+        assertTrue(tapBranch.contains("已点击搜索输入框，但未获得输入焦点"))
+        assertFalse(
+            "Search-input focus must not accept an unrelated focused editable as success",
+            tapBranch.contains("findFocusedEditableForTyping()")
+        )
+    }
 }

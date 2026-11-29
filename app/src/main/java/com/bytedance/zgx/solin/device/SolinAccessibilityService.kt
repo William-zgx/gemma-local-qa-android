@@ -371,12 +371,10 @@ class SolinAccessibilityService : AccessibilityService() {
                         result.node.isFocused
                     if (!alreadyFocused) {
                         prepareEditableForTextInput(result.node)
-                        val focusedAfterTap = (
-                            result.node.refresh() &&
-                                result.node.isSafeEditableForTyping() &&
-                                result.node.isFocused
-                            ) ||
-                            activeWindowRoot()?.findFocusedEditableForTyping() != null
+                        // Only the requested node's own focus counts; another focused editable must not.
+                        val focusedAfterTap = result.node.refresh() &&
+                            result.node.isSafeEditableForTyping() &&
+                            result.node.isFocused
                         if (!focusedAfterTap) {
                             return@executeUiAction UiPrimitiveResult.failed(
                                 reason = "已点击搜索输入框，但未获得输入焦点",
