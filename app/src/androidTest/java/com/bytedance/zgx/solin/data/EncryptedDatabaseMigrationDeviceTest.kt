@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.bytedance.zgx.solin.MessagePrivacy
+import com.bytedance.zgx.solin.SolinApplication
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -20,16 +21,26 @@ class EncryptedDatabaseMigrationDeviceTest {
 
     @Before
     fun setUp() {
-        SolinDatabase.closeForInstrumentation()
+        closeThroughApplicationBarrier()
         deleteDatabaseArtifacts(databaseFile)
         context.noBackupFilesDir.resolve("solin-crypto").deleteRecursively()
     }
 
     @After
     fun tearDown() {
-        SolinDatabase.closeForInstrumentation()
+        closeThroughApplicationBarrier()
         deleteDatabaseArtifacts(databaseFile)
         context.noBackupFilesDir.resolve("solin-crypto").deleteRecursively()
+    }
+
+    /** Outer setup/teardown close: quiesce app containers before Room (single close gate). */
+    private fun closeThroughApplicationBarrier() {
+        val application = context.applicationContext as? SolinApplication
+        if (application != null) {
+            application.clearContainersForInstrumentation()
+        } else {
+            SolinDatabase.closeForInstrumentation()
+        }
     }
 
     @Test

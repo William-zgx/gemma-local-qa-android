@@ -160,7 +160,8 @@ class SolinViewModel internal constructor(
      * (plan tools, MCP tools) unexecutable. Defaults to the built-in set so tests that only drive
      * built-in tools stay terse.
      */
-    private val toolRegistry: ToolRegistry = defaultBuiltInToolRegistry
+    private val toolRegistry: ToolRegistry = defaultBuiltInToolRegistry,
+    private val terminationScope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 ) : ViewModel() {
     private val runtimeLock = Mutex()
     private val persistenceActionMutex = Mutex()
@@ -830,7 +831,7 @@ class SolinViewModel internal constructor(
         val runIds = chatController.cancelGenerationForTeardown()
         modelLoadController.close()
         sessionController.close()
-        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+        terminationScope.launch(ioDispatcher) {
             runIds.forEach { runId ->
                 assistantOrchestrator.terminateRun(runId, VIEW_MODEL_CLEARED_AGENT_RUN_REASON)
             }

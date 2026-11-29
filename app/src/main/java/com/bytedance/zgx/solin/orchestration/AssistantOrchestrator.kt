@@ -398,6 +398,8 @@ class AssistantOrchestrator(
 
     override fun availableToolSpecs(): List<ToolSpec> = toolRegistry.specs()
 
+    internal suspend fun awaitClosed() = agentLoopRuntime.awaitClosed()
+
     override fun close() {
         agentLoopRuntime.close()
         (actionPlanningRuntime as? AutoCloseable)?.close()

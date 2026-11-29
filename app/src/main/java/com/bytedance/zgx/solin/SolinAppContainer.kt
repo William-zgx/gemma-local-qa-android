@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.bytedance.zgx.solin.action.ActionExecutor
@@ -123,8 +124,9 @@ import com.bytedance.zgx.solin.tool.ToolRegistry
 import com.bytedance.zgx.solin.tool.ValidatingToolExecutor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
 
 class SolinAppContainer(
     context: Context,
@@ -232,7 +234,9 @@ class SolinAppContainer(
     private val systemContextContributors: List<SystemContextContributor>
     private val systemPromptBuilder: SystemPromptBuilder
     private val toolProgressPublisher: ToolProgressPublisher
-    private val containerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val containerJob = SupervisorJob()
+    private val containerScope = CoroutineScope(Dispatchers.Default + containerJob)
+    private val viewModelRoots = ViewModelRootRegistry(containerJob)
 
     init {
         com.bytedance.zgx.solin.device.background.BackgroundPhoneSession.initialize(appContext)
@@ -481,51 +485,54 @@ class SolinAppContainer(
 
     fun viewModelFactory(skipStartupModelRuntimeWork: Boolean = false): ViewModelProvider.Factory = viewModelFactory {
         initializer {
-            SolinViewModel(
-                modelRepository = modelRepository,
-                bundledModelInstaller = bundledModelInstaller,
-                sessionRepository = sessionRepository,
-                generationParametersRepository = generationParametersRepository,
-                remoteModelRepository = remoteModelRepository,
-                adaptiveInferenceRollout = adaptiveInferenceRollout,
-                decisionModelPlacementPolicy = DecisionModelPlacementPolicy(
-                    routing = decisionModelRoutingController::effectiveMode,
-                    router = CodivDecisionModelRouter(
-                        credential = decisionModelRoutingController::apiKey,
-                        auditSink = remoteSendAuditRepository
+            viewModelRoots.create<SolinViewModel>(rootOf = { it.viewModelScope.coroutineContext[Job] }) {
+                SolinViewModel(
+                    modelRepository = modelRepository,
+                    bundledModelInstaller = bundledModelInstaller,
+                    sessionRepository = sessionRepository,
+                    generationParametersRepository = generationParametersRepository,
+                    remoteModelRepository = remoteModelRepository,
+                    adaptiveInferenceRollout = adaptiveInferenceRollout,
+                    decisionModelPlacementPolicy = DecisionModelPlacementPolicy(
+                        routing = decisionModelRoutingController::effectiveMode,
+                        router = CodivDecisionModelRouter(
+                            credential = decisionModelRoutingController::apiKey,
+                            auditSink = remoteSendAuditRepository
+                        ),
+                        mayLeaveDevice = { text -> !SafetyPolicy().containsSensitivePersonalOrSecretContent(text) },
+                        onSample = decisionModelRoutingController::record
                     ),
-                    mayLeaveDevice = { text -> !SafetyPolicy().containsSensitivePersonalOrSecretContent(text) },
-                    onSample = decisionModelRoutingController::record
-                ),
-                injectedRemoteConnectivityRefreshCoordinator = remoteConnectivityRefreshCoordinator,
-                huggingFaceAuthStore = huggingFaceAuthRepository,
-                firstRunSetupRepository = firstRunSetupRepository,
-                downloadService = downloadService,
-                runtime = localRuntime,
-                remoteRuntime = remoteRuntime,
-                memoryRepository = memoryRepository,
-                longTermMemoryControls = memoryRepository,
-                backgroundTaskScheduler = backgroundTaskScheduler,
-                toolAuditLog = toolAuditRepository,
-                remoteSendAuditSink = remoteSendAuditRepository,
-                remoteSendAuditLog = remoteSendAuditRepository,
-                remoteSendPendingStore = settingsStore,
-                actionExecutor = actionExecutor,
-                assistantOrchestrator = assistantOrchestrator,
-                chatPlacementRuntime = chatPlacementRuntime,
-                stableResourceStateProvider = ::currentStableResourceState,
-                bootCountProvider = ::currentBootCount,
-                elapsedRealtimeMillis = SystemClock::elapsedRealtime,
-                isArm64DeviceProvider = {
-                    Build.SUPPORTED_64_BIT_ABIS.any { it == "arm64-v8a" }
-                },
-                skipStartupModelRuntimeWork = skipStartupModelRuntimeWork,
-                deferPersistenceInitialization = true,
-                // The module-aware registry, not the built-in default: the safety authorizer inside
-                // ToolExecutionController rejects any tool its registry does not know, which would
-                // make every module-contributed tool unexecutable.
-                toolRegistry = toolRegistry
-            )
+                    injectedRemoteConnectivityRefreshCoordinator = remoteConnectivityRefreshCoordinator,
+                    huggingFaceAuthStore = huggingFaceAuthRepository,
+                    firstRunSetupRepository = firstRunSetupRepository,
+                    downloadService = downloadService,
+                    runtime = localRuntime,
+                    remoteRuntime = remoteRuntime,
+                    memoryRepository = memoryRepository,
+                    longTermMemoryControls = memoryRepository,
+                    backgroundTaskScheduler = backgroundTaskScheduler,
+                    toolAuditLog = toolAuditRepository,
+                    remoteSendAuditSink = remoteSendAuditRepository,
+                    remoteSendAuditLog = remoteSendAuditRepository,
+                    remoteSendPendingStore = settingsStore,
+                    actionExecutor = actionExecutor,
+                    assistantOrchestrator = assistantOrchestrator,
+                    chatPlacementRuntime = chatPlacementRuntime,
+                    stableResourceStateProvider = ::currentStableResourceState,
+                    bootCountProvider = ::currentBootCount,
+                    elapsedRealtimeMillis = SystemClock::elapsedRealtime,
+                    isArm64DeviceProvider = {
+                        Build.SUPPORTED_64_BIT_ABIS.any { it == "arm64-v8a" }
+                    },
+                    skipStartupModelRuntimeWork = skipStartupModelRuntimeWork,
+                    deferPersistenceInitialization = true,
+                    // The module-aware registry, not the built-in default: the safety authorizer inside
+                    // ToolExecutionController rejects any tool its registry does not know, which would
+                    // make every module-contributed tool unexecutable.
+                    toolRegistry = toolRegistry,
+                    terminationScope = containerScope
+                )
+            }
         }
     }
 
@@ -536,10 +543,55 @@ class SolinAppContainer(
     private fun currentBootCount(): Long = Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1).toLong()
 
     fun close() {
-        containerScope.cancel()
+        viewModelRoots.close()
         remoteRuntime.stop()
         localRuntime.close()
         assistantOrchestrator.close()
         observationActionPlanningRuntime.close()
+    }
+
+    /** Suspends until everything [close] cancelled has actually exited. Call after [close]. */
+    internal suspend fun awaitClosed() {
+        viewModelRoots.awaitClosed()
+        assistantOrchestrator.awaitClosed()
+    }
+}
+
+/**
+ * Tracks the root Jobs of every ViewModel the container created so [SolinAppContainer.close] can
+ * cancel them and a later await can prove they exited (threat: a ViewModel coroutine still inside
+ * Room when the database is closed). Creation and close share one lock, so a ViewModel is either
+ * registered before close snapshots the roots or rejected; there is no untracked active ViewModel.
+ */
+internal class ViewModelRootRegistry(private val containerJob: Job) {
+    private val lock = Any()
+    private val roots = mutableListOf<Job>()
+    private var closed = false
+
+    fun <T> create(rootOf: (T) -> Job?, factory: () -> T): T = synchronized(lock) {
+        check(!closed) { "Container closed; ViewModel creation rejected" }
+        val viewModel = factory()
+        val root = checkNotNull(rootOf(viewModel)) { "ViewModel has no root job to track" }
+        roots.removeAll { it.isCompleted }
+        roots += root
+        viewModel
+    }
+
+    fun close() {
+        val snapshot = synchronized(lock) {
+            closed = true
+            roots.toList()
+        }
+        snapshot.forEach { it.cancel() }
+        containerJob.cancel()
+    }
+
+    suspend fun awaitClosed() {
+        val snapshot = synchronized(lock) {
+            check(closed) { "awaitClosed requires close()" }
+            roots.toList()
+        }
+        snapshot.joinAll()
+        containerJob.join()
     }
 }

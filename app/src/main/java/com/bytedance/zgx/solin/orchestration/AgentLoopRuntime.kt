@@ -893,6 +893,8 @@ class AgentLoopRuntime(
         activeModelCallJobs.remove(runId, expected)
     }
 
+    internal suspend fun awaitClosed() = runtimeJob.join()
+
     fun close() {
         synchronized(this) {
             if (closed) return

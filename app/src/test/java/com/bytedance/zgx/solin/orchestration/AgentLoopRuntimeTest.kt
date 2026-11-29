@@ -76,6 +76,54 @@ class AgentLoopRuntimeTest {
     }
 
     @Test
+    fun awaitClosedWaitsForRuntimeChildToActuallyExit() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val bus = object : SolinEventBus {
+            override fun publish(event: SolinEvent) {
+                entered.countDown()
+                release.await() // blocking subscriber ignores cancellation
+            }
+
+            override fun <E : SolinEvent> subscribe(type: kotlin.reflect.KClass<E>) =
+                kotlinx.coroutines.flow.emptyFlow<E>()
+
+            override fun <E : SolinEvent> recent(type: kotlin.reflect.KClass<out E>, limit: Int) =
+                emptyList<E>()
+        }
+        val store = com.bytedance.zgx.solin.plan.SessionPlanStore()
+        val runtime = AgentLoopRuntime(
+            memoryIndex = MemoryRepository(),
+            actionPlanningRuntime = RecordingActionRuntime(likelyAction = false),
+            eventBus = bus,
+            sessionPlanStore = store
+        )
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            var attempts = 0
+            while (!entered.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                check(attempts++ < 250) { "plan subscription never delivered" }
+                store.replaceAll("run-await", emptyList()) // retried until the subscriber attaches
+            }
+            runtime.close()
+            val waiter = executor.submit {
+                kotlinx.coroutines.runBlocking { runtime.awaitClosed() }
+            }
+            try {
+                waiter.get(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+                org.junit.Assert.fail("awaitClosed returned while a runtime child was still running")
+            } catch (expected: java.util.concurrent.TimeoutException) {
+                // cancelled but not yet exited: still waiting, as required
+            }
+            release.countDown()
+            waiter.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun deleteRunsForSessionCancelsNonTerminalRunsAndCleansDeviceControlState() {
         val traceStore = InMemoryAgentTraceStore(clockMillis = { 1_000L })
         var deviceControlSessionFinishCount = 0

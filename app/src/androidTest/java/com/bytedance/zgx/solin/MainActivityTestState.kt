@@ -58,10 +58,11 @@ internal class MainActivityRemoteConfigBackup private constructor(
     private val remoteConfig: RemoteModelConfig
 ) {
     fun restore(context: Context) {
+        // Quiesce first: a still-running old container must not overwrite the restored values.
+        (context.applicationContext as? SolinApplication)?.clearContainersForInstrumentation()
         val repository = RemoteModelRepository(context.applicationContext)
         runCatching { repository.saveConfig(remoteConfig) }
         runCatching { repository.saveMode(inferenceMode) }
-        (context.applicationContext as? SolinApplication)?.clearContainersForInstrumentation()
     }
 
     companion object {
