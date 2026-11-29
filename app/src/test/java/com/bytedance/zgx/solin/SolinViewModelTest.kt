@@ -2369,6 +2369,48 @@ class SolinViewModelTest {
     }
 
     @Test
+    fun confirmRemoteSendWithMaskingRedactsWholePrivateKeyBlock() = runTest(dispatcher) {
+        val remoteRuntime = RecordingRemoteChatRuntime()
+        val viewModel = createViewModel(remoteRuntime = remoteRuntime, remoteStore = configuredRemoteStore())
+        viewModel.restoreStartupState(skipModelRuntimeWork = true)
+        advanceUntilIdle()
+
+        viewModel.sendMessage(
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEBODYSECRET123\n-----END RSA PRIVATE KEY-----\n联系 alice@example.com 总结"
+        )
+        advanceUntilIdle()
+        val disclosure = requireNotNull(viewModel.uiState.value.pendingRemoteSendDisclosure)
+        assertTrue(disclosure.allowMaskedSend)
+
+        viewModel.confirmRemoteSendWithMasking()
+        advanceUntilIdle()
+
+        val sent = remoteRuntime.calls.single().prompt
+        assertFalse(sent.contains("MIIEBODYSECRET123"))
+        assertFalse(sent.contains("END RSA PRIVATE KEY"))
+        assertFalse(sent.contains("alice@example.com"))
+    }
+
+    @Test
+    fun confirmRemoteSendWithMaskingIsUnavailableForUnterminatedPrivateKeyEvenWithEmail() = runTest(dispatcher) {
+        val remoteRuntime = RecordingRemoteChatRuntime()
+        val viewModel = createViewModel(remoteRuntime = remoteRuntime, remoteStore = configuredRemoteStore())
+        viewModel.restoreStartupState(skipModelRuntimeWork = true)
+        advanceUntilIdle()
+
+        viewModel.sendMessage("-----BEGIN PRIVATE KEY-----\nMIIEBODYSECRET123\n联系 alice@example.com")
+        advanceUntilIdle()
+        val disclosure = requireNotNull(viewModel.uiState.value.pendingRemoteSendDisclosure)
+        assertFalse(disclosure.allowMaskedSend)
+        assertEquals("", disclosure.maskedPrompt)
+
+        viewModel.confirmRemoteSendWithMasking()
+        advanceUntilIdle()
+
+        assertTrue(remoteRuntime.calls.isEmpty())
+    }
+
+    @Test
     fun plainRemoteDisclosureConfirmCannotBypassSensitiveDisclosure() = runTest(dispatcher) {
         val remoteRuntime = RecordingRemoteChatRuntime()
         val viewModel = createViewModel(

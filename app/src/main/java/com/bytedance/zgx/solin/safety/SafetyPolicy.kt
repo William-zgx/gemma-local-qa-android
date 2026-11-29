@@ -49,7 +49,13 @@ enum class SafetyCategory(val label: String) {
  */
 data class SensitiveMaskResult(
     val maskedText: String,
-    val maskedCategories: List<SafetyCategory>
+    val maskedCategories: List<SafetyCategory>,
+    /**
+     * True when a private-key block was detected but could not be fully redacted (unterminated,
+     * malformed, or over the size bound). Masked send must then be unavailable (fail closed); in
+     * that case [maskedText] is the unchanged input and [maskedCategories] is empty.
+     */
+    val unredactablePrivateKey: Boolean = false
 ) {
     val didMask: Boolean get() = maskedCategories.isNotEmpty()
 }
@@ -182,7 +188,12 @@ class SafetyPolicy {
         }
 
         // 1. Whole-block / high-entropy secrets first.
-        maskWith(SafetyCategory.PrivateKey, privateKeyBlockPattern) { "-----BEGIN [REDACTED] PRIVATE KEY-----" }
+        if (privateKeyBlockPattern.containsMatchIn(result)) {
+            // Fail closed: a detected key block that cannot be removed whole makes masked send unavailable.
+            result = redactPrivateKeyBlocks(result)
+                ?: return SensitiveMaskResult(text, emptyList(), unredactablePrivateKey = true)
+            maskedCategories += SafetyCategory.PrivateKey
+        }
         maskWith(SafetyCategory.CloudSecret, cloudSecretPattern) { maskToken(it.value) }
         maskWith(SafetyCategory.SecretToken, secretTokenPattern) { maskToken(it.value) }
         maskWith(SafetyCategory.SecretAssignment, secretAssignmentPattern) { match ->
@@ -202,6 +213,25 @@ class SafetyPolicy {
         }
 
         return SensitiveMaskResult(result, maskedCategories.toList())
+    }
+
+    /**
+     * Replaces every BEGIN..END private-key block (body bounded by [PRIVATE_KEY_BLOCK_MAX_CHARS])
+     * with a placeholder, scanning linearly without backtracking. Returns null when any header has
+     * no matching footer within the bound.
+     */
+    private fun redactPrivateKeyBlocks(text: String): String? {
+        val out = StringBuilder()
+        var cursor = 0
+        while (true) {
+            val header = privateKeyBlockPattern.find(text, cursor) ?: break
+            val bodyStart = header.range.last + 1
+            val window = text.substring(bodyStart, minOf(text.length, bodyStart + PRIVATE_KEY_BLOCK_MAX_CHARS))
+            val footer = privateKeyFooterPattern.find(window) ?: return null
+            out.append(text, cursor, header.range.first).append(PRIVATE_KEY_REDACTION)
+            cursor = bodyStart + footer.range.last + 1
+        }
+        return out.append(text, cursor, text.length).toString()
     }
 
     fun evaluate(
@@ -347,6 +377,9 @@ class SafetyPolicy {
             """\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\bxox[abprs]-[0-9A-Za-z-]{16,}\b"""
         )
         val privateKeyBlockPattern = Regex("""-----BEGIN [A-Z ]*PRIVATE KEY-----""")
+        val privateKeyFooterPattern = Regex("""-----END [A-Z ]*PRIVATE KEY-----""")
+        const val PRIVATE_KEY_BLOCK_MAX_CHARS = 16_384
+        const val PRIVATE_KEY_REDACTION = "[REDACTED PRIVATE KEY BLOCK]"
         val secretAssignmentPattern = Regex(
             """(?i)\b(?:password|passwd|pwd|token|secret|api[_\s-]*key|access[_\s-]*key|client[_\s-]*secret)\b\s*[:=]\s*['"]?[^\s'"]{6,}"""
         )

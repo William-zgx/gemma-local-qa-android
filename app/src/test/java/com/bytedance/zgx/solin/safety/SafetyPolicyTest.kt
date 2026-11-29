@@ -362,6 +362,46 @@ class SafetyPolicyTest {
     }
 
     @Test
+    fun maskSensitiveContentRedactsWholePrivateKeyBlockIncludingBodyAndFooter() {
+        val text = "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEBODYSECRET\nline2SECRET\n-----END RSA PRIVATE KEY-----\nafter"
+        val result = policy.maskSensitiveContent(text)
+
+        assertTrue(SafetyCategory.PrivateKey in result.maskedCategories)
+        assertFalse(result.unredactablePrivateKey)
+        assertFalse(result.maskedText.contains("BODYSECRET"))
+        assertFalse(result.maskedText.contains("line2SECRET"))
+        assertFalse(result.maskedText.contains("-----END"))
+        assertTrue(result.maskedText.contains("before"))
+        assertTrue(result.maskedText.contains("after"))
+        assertFalse(policy.containsSensitivePersonalOrSecretContent(result.maskedText))
+    }
+
+    @Test
+    fun maskSensitiveContentRedactsMultipleKeyBlocks() {
+        val block = "-----BEGIN PRIVATE KEY-----\nSECRETBODY\n-----END PRIVATE KEY-----"
+        val result = policy.maskSensitiveContent("$block and $block")
+        assertFalse(result.maskedText.contains("SECRETBODY"))
+        assertFalse(result.unredactablePrivateKey)
+    }
+
+    @Test
+    fun maskSensitiveContentUnterminatedPrivateKeyIsUnredactableEvenWithOtherMasks() {
+        val result = policy.maskSensitiveContent("-----BEGIN PRIVATE KEY-----\nMIIEBODYSECRET\nmail alice@example.com")
+
+        assertTrue(result.unredactablePrivateKey)
+        assertFalse(result.didMask)
+        assertTrue(result.maskedCategories.isEmpty())
+    }
+
+    @Test
+    fun maskSensitiveContentOversizedPrivateKeyBlockIsUnredactable() {
+        val body = "A".repeat(100_000)
+        val result = policy.maskSensitiveContent("-----BEGIN PRIVATE KEY-----\n$body\n-----END PRIVATE KEY-----")
+        assertTrue(result.unredactablePrivateKey)
+        assertFalse(result.didMask)
+    }
+
+    @Test
     fun maskSensitiveContentPreservesPhoneTailDigits() {
         val result = policy.maskSensitiveContent("我的手机号是 13800138000")
         assertTrue(result.didMask)
