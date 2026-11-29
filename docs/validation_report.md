@@ -18267,3 +18267,10 @@ git diff --check
   GREEN 为 13 项 ScrollGestureFallbackTest 与 androidTest 编译通过。最终完整 **3199 tests /
   0 failures / 0 errors / 15 skipped**，Spotless/privacy 通过。Kimi 初审 ACCEPT；Opus 在配额恢复后
   对最终 diff **ACCEPT**，随后推送。该改动仅用于区分不安全几何、stale bounds 与错误屏幕指标，不代表修复。
+- Fixture 几何修复 `fb0af871` + `d88a91ca`，格式 `0461bcae`：以诊断 run
+  46298637429 的 `[32,519,288,640]` / 25px 安全交集为 RED 证据，紧凑排列既有 debug 控件，
+  所有固定高度按 dp 缩放，容器恢复 360dp；前置断言直接复用服务的 safe fractions 与
+  `2 * MIN_SCROLL_FALLBACK_DISTANCE_PX`=128，不再使用任意 160px。原控件、顺序、历史与断言
+  全部保留。Opus 的高密度/API28 blocker 均关闭，简化 CLEAN；伴生括号格式已由 Spotless 修正。
+  完整 JVM、androidTest 编译、Spotless/privacy 通过。没有本地布局或物理设备证据；hosted 必须
+  证明安全前置通过、item 35 到达且 tap/type/search/submit/open-panel/back/missing-target 全过。

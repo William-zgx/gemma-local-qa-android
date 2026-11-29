@@ -36,8 +36,8 @@ The [mutation-isolation and model-import batch](validation_report.md#2026-11-22-
 passed 3125 JVM tests locally and hosted run #197, with a real 12/0 campaign after fixing cross-file contamination.
 The [post-pull safety and evidence review](validation_report.md#2026-11-29--post-pull-safety-and-evidence-review)
 passes 3199 JVM tests locally. Room hosted run #46287655024 removed the pool-closed crash but has
-one separate scroll-geometry failure; numeric diagnostics passed final Opus review and await hosted
-evidence. Physical-device acceptance and the arm64 API-matrix runner remain pending.
+one separate scroll-geometry failure; numeric diagnostics passed final Opus review and the
+density-safe fixture fix awaits hosted evidence. Physical-device acceptance and the arm64 API-matrix runner remain pending.
 
 Keep **implementation**, **validation**, and **release approval** distinct.
 A green CI job does not turn a skipped device check into a pass, validate every
